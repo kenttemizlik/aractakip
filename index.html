@@ -1854,19 +1854,52 @@
 
     function renderOperatorLandingScreen() {
       const userLoc = getUserLocation();
+      const q = normalizePlateKey(state.operatorPlateQuery || "");
+      const matches = state.operatorPlateMode && q.length >= 2
+        ? getScopedVehicles().filter(v => v.brushes && normalizePlateKey(v.plate).includes(q))
+        : [];
+
       return `
         <main class="max-w-md mx-auto px-4 py-8">
           <div class="bg-white border border-slate-200 rounded-3xl p-6 space-y-5 text-center shadow-sm">
-            <h2 class="text-lg font-extrabold text-slate-900">Fırça Değişimi Girişi (${escapeHtml(userLoc)})</h2>
-            <button onclick="openQrScannerModal()" class="w-full py-5 rounded-2xl bg-[#1D428A] hover:bg-blue-900 text-white font-extrabold text-base cursor-pointer shadow-md">📷 QR Okut</button>
-            <div class="space-y-2 max-h-80 overflow-y-auto text-left">
-              ${getScopedVehicles().filter(v => v.brushes).map(v => `
-                <button onclick="openVehicle('${v.id}')" class="w-full p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 flex items-center justify-between cursor-pointer transition">
-                  <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
-                  <span class="text-xs font-bold text-[#009634]">Seç →</span>
-                </button>
-              `).join("")}
+            <div>
+              <h2 class="text-lg font-extrabold text-slate-900">Fırça Değişimi Girişi</h2>
+              <p class="text-xs text-slate-500 mt-1">${escapeHtml(userLoc)} Lokasyonu</p>
             </div>
+            <div class="grid grid-cols-1 gap-3">
+              <button onclick="openQrScannerModal()" class="w-full py-5 rounded-2xl bg-[#1D428A] hover:bg-blue-900 text-white font-extrabold text-base cursor-pointer shadow-md flex items-center justify-center gap-2 transition">
+                <span>📷</span>
+                <span>QR Okut</span>
+              </button>
+              <button onclick="state.operatorPlateMode = !state.operatorPlateMode; state.operatorPlateQuery = ''; render();" class="w-full py-4 rounded-2xl bg-[#009634] hover:bg-[#007a29] text-white font-extrabold text-base cursor-pointer shadow-md flex items-center justify-center gap-2 transition">
+                <span>⌨️</span>
+                <span>Plaka Gir</span>
+              </button>
+            </div>
+
+            ${state.operatorPlateMode ? `
+              <div class="pt-3 border-t border-slate-200 space-y-3 text-left">
+                <input
+                  type="text"
+                  value="${escapeHtml(state.operatorPlateQuery)}"
+                  oninput="state.operatorPlateQuery = this.value; render();"
+                  placeholder="Plaka yazın (Örn: 34 08 4500)"
+                  autofocus
+                  class="w-full px-4 py-3 bg-slate-50 border-2 border-[#009634] rounded-xl text-center text-base font-mono font-bold text-slate-900 uppercase focus:outline-none focus:bg-white"
+                />
+                ${q.length >= 2 ? (matches.length > 0 ? `
+                  <div class="space-y-2 max-h-56 overflow-y-auto">
+                    ${matches.map(v => `
+                      <button onclick="openVehicle('${v.id}')" class="w-full p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 flex items-center justify-between cursor-pointer transition">
+                        <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
+                        <span class="text-xs font-bold text-[#009634]">Seç →</span>
+                      </button>
+                    `).join("")}
+                  </div>
+                ` : `<p class="text-xs text-center text-rose-600 font-semibold py-2">Bu plakaya uygun fırçalı araç bulunamadı.</p>`)
+                : `<p class="text-xs text-center text-slate-500">Aramak için en az 2 karakter girin.</p>`}
+              </div>
+            ` : ''}
           </div>
         </main>
       `;
