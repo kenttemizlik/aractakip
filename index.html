@@ -2195,7 +2195,11 @@
     }
 
     function renderMainListSection(scopedVehicles, activeStock, totalBrushStockCount) {
-      const filtered = getSortedVehicles(scopedVehicles.filter(v => !state.search || v.plate.toLowerCase().includes(state.search.toLowerCase())));
+      const filtered = getSortedVehicles(scopedVehicles.filter(v => {
+        if (state.filterType && state.filterType !== "Tümü" && v.type !== state.filterType) return false;
+        if (state.search && !v.plate.toLowerCase().includes(state.search.toLowerCase()) && !String(v.brandModel || "").toLowerCase().includes(state.search.toLowerCase())) return false;
+        return true;
+      }));
       let urgentInsCount = 0;
       let urgentInspCount = 0;
       let urgentTotalCount = 0;
@@ -2237,11 +2241,17 @@
                 </div>
               ` : `
                 <div class="text-sm font-bold text-emerald-800 mt-2">✓ Tümü Güncel</div>
-                <div class="text-[10px] text-emerald-600 mt-0.5">Sigorta ≤5g / Muayene ≤15g</div>
               `}
             </button>
           </div>
-          <input type="text" value="${escapeHtml(state.search)}" oninput="state.search=this.value; render();" placeholder="Plaka ara..." class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 shadow-sm focus:outline-none focus:border-[#009634]" />
+          <input type="text" value="${escapeHtml(state.search)}" oninput="state.search=this.value; render();" placeholder="Plaka veya marka/model ara..." class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 shadow-sm focus:outline-none focus:border-[#009634]" />
+          <div class="flex flex-wrap gap-2">
+            ${["Tümü", "Büyük Süpürge", "Küçük Süpürge", "Yıkama Aracı", "Kurtarıcı Aracı"].map(t => {
+              const count = t === "Tümü" ? scopedVehicles.length : scopedVehicles.filter(v => v.type === t).length;
+              const active = (state.filterType || "Tümü") === t;
+              return `<button onclick="state.filterType='${t}'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border transition ${active ? 'bg-[#009634] text-white border-[#009634] shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">${t} (${count})</button>`;
+            }).join("")}
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             ${filtered.map(v => {
               const ins = getVehicleInsuranceInfo(v);
@@ -2548,6 +2558,7 @@
               <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 border-l-4 border-l-slate-500"><span class="text-[11px] text-slate-600 font-semibold block">Ravo Fırçası Ort.</span><strong class="text-slate-900">${avgRavo} saat</strong></div>
             </div>
             <div class="flex flex-wrap gap-2">
+              <input type="text" value="${escapeHtml(state.brushSearch)}" oninput="state.brushSearch=this.value; render();" placeholder="Plaka veya seri no ara..." class="flex-1 min-w-[160px] px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-xl text-xs focus:outline-none focus:border-[#009634]" />
               <select onchange="state.brushFilterMode=this.value; render();" class="px-3 py-2 bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs font-semibold">
                 <option value="all" ${state.brushFilterMode === 'all' ? 'selected' : ''}>Tüm Kayıtlar</option>
                 <option value="early" ${state.brushFilterMode === 'early' ? 'selected' : ''}>İade / Garanti</option>
@@ -2558,6 +2569,17 @@
                 <option value="Orta Fırça" ${state.brushTypeFilter === 'Orta Fırça' ? 'selected' : ''}>Orta Fırçalar</option>
                 <option value="Ravo Fırçası" ${state.brushTypeFilter === 'Ravo Fırçası' ? 'selected' : ''}>Ravo Fırçaları</option>
               </select>
+              <select onchange="state.brushReasonFilter=this.value; render();" class="px-3 py-2 bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs font-semibold">
+                <option value="Tümü" ${state.brushReasonFilter === 'Tümü' ? 'selected' : ''}>Neden: Tümü</option>
+                <option value="Normal Aşınma" ${state.brushReasonFilter === 'Normal Aşınma' ? 'selected' : ''}>Normal Aşınma</option>
+                <option value="Üretim Hatası" ${state.brushReasonFilter === 'Üretim Hatası' ? 'selected' : ''}>Üretim Hatası</option>
+                <option value="Kullanıcı Hatası" ${state.brushReasonFilter === 'Kullanıcı Hatası' ? 'selected' : ''}>Kullanıcı Hatası</option>
+              </select>
+              <input type="date" value="${escapeHtml(state.brushDateFrom)}" onchange="state.brushDateFrom=this.value; render();" title="Başlangıç Tarihi" class="px-2.5 py-2 bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs" />
+              <input type="date" value="${escapeHtml(state.brushDateTo)}" onchange="state.brushDateTo=this.value; render();" title="Bitiş Tarihi" class="px-2.5 py-2 bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs" />
+              ${(state.brushSearch || state.brushDateFrom || state.brushDateTo || state.brushReasonFilter !== 'Tümü' || state.brushTypeFilter !== 'Tümü') ? `
+                <button onclick="state.brushSearch=''; state.brushDateFrom=''; state.brushDateTo=''; state.brushReasonFilter='Tümü'; state.brushTypeFilter='Tümü'; render();" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold cursor-pointer">Temizle</button>
+              ` : ''}
             </div>
           </div>
 
