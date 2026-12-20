@@ -136,9 +136,13 @@
   <script>
     // Global unhandled rejection guard for preview iframes
     window.addEventListener("unhandledrejection", function(event) {
-      console.warn("Yakalanan arka plan hatası:", event.reason);
-      event.preventDefault();
-    });
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      if (event && typeof event.stopImmediatePropagation === "function") {
+        event.stopImmediatePropagation();
+      }
+    }, true);
 
     // =========================================================================
     // FIREBASE BULUT BAĞLANTISI (aractakip-ea789)
@@ -235,7 +239,12 @@
       });
       Object.values(state.locationStocks || {}).forEach(stk => {
         if (stk && stk.centerByBrand) {
-          Object.keys(stk.centerByBrand).forEach(b => set.add(normalizeSuperstructureBrand(b)));
+          Object.keys(stk.centerByBrand).forEach(b => {
+            const clean = normalizeSuperstructureBrand(b);
+            if (DEFAULT_CENTER_BRANDS.includes(clean) || Number(stk.centerByBrand[b]) > 0) {
+              set.add(clean);
+            }
+          });
         }
       });
       return Array.from(set);
@@ -1425,15 +1434,16 @@
     function addUser(e) {
       e.preventDefault();
       if (state.currentUser.role !== "admin") return;
+      const isMain = isMainAdminUser();
       const fullName = document.getElementById("nu_name").value.trim();
       const username = document.getElementById("nu_user").value.trim();
       const password = document.getElementById("nu_pass").value.trim();
-      const rawRole = document.getElementById("nu_role").value;
-      const isNewMainAdmin = rawRole === "mainadmin" && isMainAdminUser();
+      const rawRole = isMain ? document.getElementById("nu_role").value : "operator";
+      const isNewMainAdmin = rawRole === "mainadmin" && isMain;
       const role = isNewMainAdmin ? "admin" : rawRole;
       const location = isNewMainAdmin
         ? "Tüm Lokasyonlar"
-        : (isMainAdminUser() ? (document.getElementById("nu_location")?.value || "Ümraniye") : getUserLocation());
+        : (isMain ? (document.getElementById("nu_location")?.value || "Ümraniye") : getUserLocation());
 
       if (!fullName || !username || !password) {
         showToast("Tüm alanları doldurun.", "error");
@@ -1457,6 +1467,11 @@
     function deleteUser(id) {
       const target = state.users.find(u => u.id === id);
       if (!target || target.username === "kadir5216") return;
+      const isMain = isMainAdminUser();
+      if (!isMain && (target.role !== "operator" || (target.location || "Ümraniye") !== getUserLocation())) {
+        showToast("Yalnızca kendi lokasyonunuzdaki operatörleri silebilirsiniz.", "error");
+        return;
+      }
       state.users = state.users.filter(u => u.id !== id);
       saveUsers();
       render();
@@ -1470,13 +1485,33 @@
       const type = document.getElementById("new_type").value;
       const brandModel = document.getElementById("new_brandModel").value.trim();
       if (!plate || !brandModel) return;
+
+      let superstructureBrand = "";
+      if (type === "Büyük Süpürge") {
+        const brandSel = document.getElementById("new_superstructureBrand")?.value || "Bucher";
+        const brandCustom = document.getElementById("new_superstructureBrandCustom")?.value.trim() || "";
+        superstructureBrand = brandSel === "__CUSTOM__"
+          ? normalizeSuperstructureBrand(brandCustom)
+          : normalizeSuperstructureBrand(brandSel);
+
+        // Yeni üst yapı markası eklendiyse ilgili lokasyonun orta fırça stoğunda otomatik oluştur
+        if (superstructureBrand) {
+          const locStk = normalizeLocationStock(state.locationStocks[targetLoc]);
+          if (locStk.centerByBrand[superstructureBrand] === undefined) {
+            locStk.centerByBrand[superstructureBrand] = 0;
+            state.locationStocks[targetLoc] = locStk;
+            saveLocationStocks();
+          }
+        }
+      }
+
       state.vehicles.push({
         id: "v_" + Date.now(),
         location: targetLoc,
         plate,
         ownership: document.getElementById("new_ownership").value,
         type,
-        superstructureBrand: type === "Büyük Süpürge" ? "Bucher" : "",
+        superstructureBrand,
         brandModel,
         inspection: "Muaf",
         inspectionEndDate: "",
@@ -1491,7 +1526,52 @@
       saveVehicles();
       state.activeModal = null;
       render();
-      showToast(`${plate} aracı eklendi.`);
+      showToast(`${plate} aracı${superstructureBrand ? ` (${superstructureBrand})` : ''} eklendi.`);
+    }
+
+    function deleteVehicle(vehicleId) {
+      if (state.currentUser?.role !== "admin") {
+        showToast("Araç silme yetkisi yalnızca Yönetici hesabına aittir.", "error");
+        return;
+      }
+      const v = state.vehicles.find(x => x.id === vehicleId);
+      if (!v) return;
+      state.confirmDialog = {
+        title: "🗑️ Aracı Sil",
+        desc: `${v.plate} plakalı aracı ve tüm geçmiş kayıtlarını filodan silmek istediğinize emin misiniz? Bu işlem geri alınamaz.`,
+        confirmLabel: "Evet, Aracı Sil",
+        onConfirm: () => {
+          const removedBrand = v.type === "Büyük Süpürge" && v.superstructureBrand
+            ? normalizeSuperstructureBrand(v.superstructureBrand)
+            : "";
+
+          state.vehicles = state.vehicles.filter(x => x.id !== vehicleId);
+          saveVehicles();
+
+          if (removedBrand && !DEFAULT_CENTER_BRANDS.includes(removedBrand)) {
+            const stillExists = state.vehicles.some(
+              x => x.type === "Büyük Süpürge" && normalizeSuperstructureBrand(x.superstructureBrand) === removedBrand
+            );
+            if (!stillExists) {
+              let stockChanged = false;
+              LOCATIONS.forEach(loc => {
+                const stk = state.locationStocks[loc];
+                if (stk && stk.centerByBrand && Object.prototype.hasOwnProperty.call(stk.centerByBrand, removedBrand)) {
+                  delete stk.centerByBrand[removedBrand];
+                  stockChanged = true;
+                }
+              });
+              if (stockChanged) saveLocationStocks();
+            }
+          }
+
+          state.selectedVehicleId = null;
+          state.editModeAdmin = false;
+          state.view = "list";
+          showToast(`${v.plate} aracı filodan silindi.`);
+        }
+      };
+      render();
     }
 
     function resetAllFleetData() {
@@ -1935,6 +2015,11 @@
     function renderBrushWizardScreen(v, isAdmin) {
       const w = state.wizard;
       if (!v) return "";
+      const meterFaultyBannerHTML = v.meterFaulty ? `
+        <div class="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-900 text-xs font-bold text-center shadow-sm">
+          ⚠️ Aracın fırça sayaçları arızalı, değişime devam edebilirsiniz.
+        </div>
+      ` : '';
       let cardHTML = "";
       if (w.step === 1) {
         cardHTML = `
@@ -1952,8 +2037,8 @@
           <div class="bg-white border border-slate-200 rounded-3xl p-5 space-y-4 shadow-sm">
             <h3 class="text-base font-extrabold text-slate-900 text-center">Değişim Nedeni Nedir?</h3>
             <div class="grid grid-cols-2 gap-3">
-              <button onclick="wizardSelectReason('Aşınma')" class="py-5 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-300 text-slate-800 font-bold cursor-pointer">Aşınma</button>
-              <button onclick="wizardSelectReason('Kırılması')" class="py-5 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-300 text-slate-800 font-bold cursor-pointer">Kırılması</button>
+              <button onclick="wizardSelectReason('Aşınma')" class="py-5 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-300 text-slate-800 font-bold cursor-pointer flex flex-col items-center gap-1.5"><span class="text-2xl">🔄</span><span>Aşınma</span></button>
+              <button onclick="wizardSelectReason('Kırılması')" class="py-5 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-300 text-slate-800 font-bold cursor-pointer flex flex-col items-center gap-1.5"><span class="text-2xl">💥</span><span>Kırılması</span></button>
             </div>
           </div>
         `;
@@ -1979,7 +2064,7 @@
             <h3 class="text-base font-extrabold text-slate-900 text-center">Fırça Sayaç Saati</h3>
             ${v.meterFaulty ? `
               <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 text-xs font-bold text-center">
-                ⚠️ Bu aracın sayacı arızalıdır. Sayaç arızalı nedeniyle fırça değişimine devam edebilirsiniz.
+                ⚠️ Aracın fırça sayaçları arızalı, değişime devam edebilirsiniz.
               </div>
             ` : ''}
             <input type="text" inputmode="numeric" value="${escapeHtml(w.hours)}" oninput="state.wizard.hours=this.value.replace(/\\D/g,'');" placeholder="${v.meterFaulty ? 'Opsiyonel (Sayaç Arızalı)' : 'Örn: 1265'}" class="w-full px-4 py-3 bg-slate-50 border-2 border-[#009634] rounded-xl text-center text-2xl font-mono text-[#007a29]" />
@@ -2002,6 +2087,7 @@
             <button onclick="wizardBack()" class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Geri</button>
             <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
           </div>
+          ${w.step !== 4 ? meterFaultyBannerHTML : ''}
           ${cardHTML}
         </main>
       `;
@@ -2046,6 +2132,13 @@
     }
 
     function renderVehicleDetailPage(v) {
+      const insInfo = getVehicleInsuranceInfo(v);
+      const inspInfo = getVehicleInspectionInfo(v);
+      const isMain = isMainAdminUser();
+      const brands = getAllCenterBrands();
+      const curBrand = v.superstructureBrand ? normalizeSuperstructureBrand(v.superstructureBrand) : "Bucher";
+      const isCustomBrand = v.type === "Büyük Süpürge" && !brands.includes(curBrand);
+
       return `
         <main class="max-w-4xl mx-auto px-4 py-5 space-y-5">
           <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3 shadow-sm">
@@ -2054,10 +2147,118 @@
               <div class="plate-badge plate-badge-lg"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
+              <button onclick="state.editModeAdmin = !state.editModeAdmin; render();" class="px-3 py-1.5 rounded-lg text-xs font-bold ${state.editModeAdmin ? 'bg-slate-800 text-white' : 'bg-blue-50 text-[#1D428A] border border-blue-200'} cursor-pointer">${state.editModeAdmin ? '✕ İptal' : '✏️ Künyeyi Düzenle'}</button>
               <button onclick="toggleVehicleMeterFaulty('${v.id}')" class="px-3 py-1.5 rounded-lg text-xs font-bold ${v.meterFaulty ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800 border border-amber-300'} cursor-pointer">${v.meterFaulty ? '⚠️ Sayaç Arızalı: AÇIK (Kapat)' : '⚙️ Sayaç Arızalı Modu: KAPALI'}</button>
               ${v.brushes ? `<button onclick="startBrushWizard('${v.id}')" class="px-4 py-2 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-bold cursor-pointer shadow-sm">🧹 Yeni Fırça Değişimi Yap</button>` : ''}
+              <button onclick="deleteVehicle('${v.id}')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer">🗑️ Aracı Sil</button>
             </div>
           </div>
+
+          ${state.editModeAdmin ? `
+            <form onsubmit="saveAdminVehicleMeta(event)" class="bg-white border-2 border-[#1D428A]/30 rounded-2xl p-5 shadow-sm space-y-4">
+              <h4 class="text-sm font-extrabold text-[#1D428A]">✏️ Araç Künyesi, Sigorta, Muayene & Üst Yapı Düzenleme</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Plaka</label>
+                  <input id="adm_plate" type="text" required value="${escapeHtml(v.plate)}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold uppercase" />
+                </div>
+                ${isMain ? `
+                  <div>
+                    <label class="block font-bold text-slate-600 mb-1">Lokasyon</label>
+                    <select id="adm_location" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                      ${LOCATIONS.map(l => `<option value="${l}" ${v.location === l ? 'selected' : ''}>${l}</option>`).join("")}
+                    </select>
+                  </div>
+                ` : ''}
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Sahiplik</label>
+                  <select id="adm_ownership" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                    <option value="Özmal" ${v.ownership === 'Özmal' ? 'selected' : ''}>Özmal</option>
+                    <option value="Kiralık" ${v.ownership === 'Kiralık' ? 'selected' : ''}>Kiralık</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Araç Tipi</label>
+                  <select id="adm_type" onchange="const b=document.getElementById('adm_brand_wrap'); if(b) b.style.display=this.value==='Büyük Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                    <option value="Büyük Süpürge" ${v.type === 'Büyük Süpürge' ? 'selected' : ''}>Büyük Süpürge</option>
+                    <option value="Küçük Süpürge" ${v.type === 'Küçük Süpürge' ? 'selected' : ''}>Küçük Süpürge</option>
+                    <option value="Yıkama Aracı" ${v.type === 'Yıkama Aracı' ? 'selected' : ''}>Yıkama Aracı</option>
+                    <option value="Kurtarıcı Aracı" ${v.type === 'Kurtarıcı Aracı' ? 'selected' : ''}>Kurtarıcı Aracı</option>
+                  </select>
+                </div>
+                <div id="adm_brand_wrap" style="display:${v.type === 'Büyük Süpürge' ? 'block' : 'none'};">
+                  <label class="block font-bold text-slate-600 mb-1">Üst Yapı Markası</label>
+                  <select id="adm_superstructureBrand" onchange="const c=document.getElementById('adm_superstructureBrandCustom'); if(c) c.style.display=this.value==='__CUSTOM__'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-[#007a29]">
+                    ${brands.map(b => `<option value="${escapeHtml(b)}" ${curBrand === b ? 'selected' : ''}>${escapeHtml(b)}</option>`).join("")}
+                    <option value="__CUSTOM__" ${isCustomBrand ? 'selected' : ''}>+ Farklı Marka Ekle...</option>
+                  </select>
+                  <input id="adm_superstructureBrandCustom" type="text" placeholder="Yeni üst yapı markası yazın" value="${isCustomBrand ? escapeHtml(curBrand) : ''}" style="display:${isCustomBrand ? 'block' : 'none'};" class="w-full mt-1.5 px-3 py-2 bg-emerald-50 border border-emerald-300 rounded-xl" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Marka / Model</label>
+                  <input id="adm_brandModel" type="text" required value="${escapeHtml(v.brandModel)}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Muayene Durumu</label>
+                  <select id="adm_inspectionStatus" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                    <option value="Tarih" ${v.inspection !== 'Muaf' && v.inspection !== 'Kiralık' ? 'selected' : ''}>Tarihli</option>
+                    <option value="Muaf" ${v.inspection === 'Muaf' ? 'selected' : ''}>Muaf</option>
+                    <option value="Kiralık" ${v.inspection === 'Kiralık' ? 'selected' : ''}>Kiralık</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Muayene Bitiş Tarihi</label>
+                  <input id="adm_inspectionEndDate" type="date" value="${escapeHtml(v.inspectionEndDate || '')}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Sigorta Bitiş Tarihi</label>
+                  <input id="adm_insuranceEndDate" type="date" value="${escapeHtml(v.insuranceEndDate || '')}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Kapasite (opsiyonel)</label>
+                  <input id="adm_capacity" type="text" value="${escapeHtml(v.capacity || '')}" placeholder="Örn: 9.000 LT" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
+                </div>
+              </div>
+              <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="state.editModeAdmin=false; render();" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Vazgeç</button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-bold cursor-pointer shadow-sm">✓ Değişiklikleri Kaydet</button>
+              </div>
+            </form>
+          ` : `
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-xs font-bold uppercase text-[#1D428A]">📋 Araç Künyesi & Evrak Durumu</h4>
+                <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">📍 ${escapeHtml(v.location || 'Ümraniye')}</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-semibold">Araç Tipi / Sahiplik</div>
+                  <div class="font-bold text-slate-900 mt-0.5">${escapeHtml(v.type)}</div>
+                  <div class="text-[10px] text-[#1D428A] font-semibold">${escapeHtml(v.ownership)}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-semibold">Marka / Model</div>
+                  <div class="font-bold text-slate-900 mt-0.5">${escapeHtml(v.brandModel)}</div>
+                  ${v.capacity ? `<div class="text-[10px] text-slate-500">${escapeHtml(v.capacity)}</div>` : ''}
+                </div>
+                <div class="p-2.5 rounded-xl ${v.type === 'Büyük Süpürge' ? 'bg-emerald-50/80 border-emerald-200' : 'bg-slate-50 border-slate-200'} border">
+                  <div class="text-[10px] ${v.type === 'Büyük Süpürge' ? 'text-[#007a29]' : 'text-slate-500'} font-semibold">Üst Yapı Markası</div>
+                  <div class="font-extrabold ${v.type === 'Büyük Süpürge' ? 'text-[#009634]' : 'text-slate-500'} mt-0.5">${v.type === 'Büyük Süpürge' ? escapeHtml(curBrand) : '-'}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div>
+                    <div class="text-[10px] text-slate-500 font-semibold">Sigorta: <strong class="${insInfo.days !== null && insInfo.days <= 30 ? 'text-rose-600' : 'text-slate-900'}">${escapeHtml(insInfo.label)}</strong></div>
+                    ${v.ownership !== 'Kiralık' ? `<button onclick="renewVehicleDocOneYear('${v.id}','insurance')" class="text-[9px] font-bold text-[#1D428A] underline cursor-pointer">+1 Yıl Yenile</button>` : ''}
+                  </div>
+                  <div class="pt-1 border-t border-slate-200">
+                    <div class="text-[10px] text-slate-500 font-semibold">Muayene: <strong class="${inspInfo.days !== null && inspInfo.days <= 30 ? 'text-rose-600' : 'text-slate-900'}">${escapeHtml(inspInfo.label)}</strong></div>
+                    ${!inspInfo.isSpecial ? `<button onclick="renewVehicleDocOneYear('${v.id}','inspection')" class="text-[9px] font-bold text-[#007a29] underline cursor-pointer">+1 Yıl Yenile</button>` : ''}
+                  </div>
+                </div>
+              </div>
+            </div>
+          `}
+
           <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
             <h4 class="text-xs font-bold uppercase text-[#1D428A] mb-3">Fırça Geçmişi</h4>
             ${(v.brushHistory || []).length === 0 ? '<p class="text-xs text-slate-500">Kayıt yok.</p>' : v.brushHistory.map(e => `
@@ -2228,24 +2429,65 @@
 
     function renderUsersModal() {
       const isMain = isMainAdminUser();
+      const userLoc = getUserLocation();
+      const visibleUsers = isMain
+        ? state.users.filter(u => u.role === "admin" || u.isMainAdmin === true || u.username === "kadir5216")
+        : state.users.filter(u => u.role === "operator" && (u.location || "Ümraniye") === userLoc);
+
       return `
         <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div class="flex justify-between items-center"><h3 class="font-bold text-slate-900">Kullanıcı Yönetimi</h3><button onclick="state.activeModal=null; render();" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded cursor-pointer">✕</button></div>
+            <div class="flex justify-between items-center">
+              <div>
+                <h3 class="font-bold text-slate-900">Kullanıcı Yönetimi</h3>
+                <p class="text-[10px] text-slate-500 mt-0.5">
+                  ${isMain ? 'Ana Yönetici: Tüm lokasyonların Yönetici hesapları' : `${escapeHtml(userLoc)} Lokasyonu: Operatör hesapları`}
+                </p>
+              </div>
+              <button onclick="state.activeModal=null; render();" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded cursor-pointer">✕</button>
+            </div>
             <form onsubmit="addUser(event)" class="space-y-2.5 text-xs">
               <input id="nu_name" placeholder="Ad Soyad" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
-              <select id="nu_role" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">
-                ${isMain ? '<option value="mainadmin">Ana Yönetici (Tüm Lokasyonlar Tam Yetki)</option>' : ''}
-                <option value="operator">Operatör</option>
-                <option value="admin">Yönetici</option>
-              </select>
-              ${isMain ? `<select id="nu_location" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">${LOCATIONS.map(l => `<option value="${l}">${l}</option>`).join("")}</select>` : ''}
+              ${isMain ? `
+                <select id="nu_role" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">
+                  <option value="admin">Yönetici (Lokasyon Yöneticisi)</option>
+                  <option value="mainadmin">Ana Yönetici (Tüm Lokasyonlar Tam Yetki)</option>
+                  <option value="operator">Operatör</option>
+                </select>
+                <select id="nu_location" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">${LOCATIONS.map(l => `<option value="${l}">${l}</option>`).join("")}</select>
+              ` : `
+                <div class="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-[#007a29] font-bold">
+                  Rol: Operatör • Lokasyon: ${escapeHtml(userLoc)}
+                </div>
+              `}
               <input id="nu_user" placeholder="Kullanıcı Adı" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
               <input id="nu_pass" placeholder="Şifre" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
-              <button type="submit" class="w-full py-2.5 bg-[#1D428A] text-white font-bold rounded-lg cursor-pointer">+ Kullanıcı Ekle</button>
+              <button type="submit" class="w-full py-2.5 bg-[#1D428A] text-white font-bold rounded-lg cursor-pointer">
+                ${isMain ? '+ Yönetici / Kullanıcı Ekle' : '+ Operatör Ekle'}
+              </button>
             </form>
-            <div class="space-y-2 max-h-48 overflow-y-auto">
-              ${state.users.map(u => `<div class="p-2 bg-slate-50 border border-slate-200 rounded-lg flex justify-between items-center text-xs text-slate-800"><span>${escapeHtml(u.fullName)} (${escapeHtml(u.username)})</span>${u.username !== 'kadir5216' ? `<button onclick="deleteUser('${u.id}')" class="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded cursor-pointer">Sil</button>` : '<span class="text-amber-700 font-bold">Ana</span>'}</div>`).join("")}
+            <div class="space-y-2 max-h-56 overflow-y-auto pt-1 border-t border-slate-100">
+              ${visibleUsers.length === 0 ? `
+                <p class="text-xs text-center text-slate-500 py-3">
+                  ${isMain ? 'Kayıtlı yönetici hesabı bulunamadı.' : 'Bu lokasyonda henüz operatör hesabı yok.'}
+                </p>
+              ` : visibleUsers.map(u => {
+                const isMainRow = u.username === "kadir5216" || u.isMainAdmin === true;
+                const badgeHTML = isMainRow
+                  ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-bold">Ana Yönetici</span>'
+                  : (u.role === "admin"
+                    ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Yöneticisi</span>`
+                    : `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Operatörü</span>`);
+                return `
+                  <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex justify-between items-center gap-2 text-xs text-slate-800">
+                    <div class="min-w-0">
+                      <div class="font-bold truncate">${escapeHtml(u.fullName)} <span class="font-normal text-slate-500">(${escapeHtml(u.username)})</span></div>
+                      <div class="mt-0.5">${badgeHTML}</div>
+                    </div>
+                    ${u.username !== 'kadir5216' ? `<button onclick="deleteUser('${u.id}')" class="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded cursor-pointer shrink-0 font-bold">Sil</button>` : '<span class="text-amber-700 font-bold shrink-0">Ana</span>'}
+                  </div>
+                `;
+              }).join("")}
             </div>
           </div>
         </div>
@@ -2253,16 +2495,53 @@
     }
 
     function renderAddVehicleModal() {
+      const isMain = isMainAdminUser();
+      const brands = getAllCenterBrands();
       return `
         <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
             <div class="flex justify-between items-center"><h3 class="font-bold text-slate-900">Yeni Araç Ekle</h3><button onclick="state.activeModal=null; render();" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded cursor-pointer">✕</button></div>
-            <form onsubmit="addNewVehicle(event)" class="space-y-2.5 text-xs">
-              <input id="new_plate" placeholder="Plaka" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
-              <select id="new_ownership" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg"><option value="Özmal">Özmal</option><option value="Kiralık">Kiralık</option></select>
-              <select id="new_type" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg"><option value="Büyük Süpürge">Büyük Süpürge</option><option value="Küçük Süpürge">Küçük Süpürge</option><option value="Yıkama Aracı">Yıkama Aracı</option><option value="Kurtarıcı Aracı">Kurtarıcı Aracı</option></select>
-              <input id="new_brandModel" placeholder="Marka / Model" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
-              <button type="submit" class="w-full py-2.5 bg-[#009634] text-white font-bold rounded-lg cursor-pointer">Kaydet</button>
+            <form onsubmit="addNewVehicle(event)" class="space-y-3 text-xs">
+              <div>
+                <label class="block font-bold text-slate-600 mb-1">Plaka</label>
+                <input id="new_plate" placeholder="Örn: 34 ABC 123" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg font-bold uppercase" />
+              </div>
+              ${isMain ? `
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Lokasyon</label>
+                  <select id="new_location" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">
+                    ${LOCATIONS.map(l => `<option value="${l}">${l}</option>`).join("")}
+                  </select>
+                </div>
+              ` : ''}
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Sahiplik</label>
+                  <select id="new_ownership" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg"><option value="Özmal">Özmal</option><option value="Kiralık">Kiralık</option></select>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Araç Tipi</label>
+                  <select id="new_type" onchange="const w=document.getElementById('new_brand_wrap'); if(w) w.style.display=this.value==='Büyük Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">
+                    <option value="Büyük Süpürge">Büyük Süpürge</option>
+                    <option value="Küçük Süpürge">Küçük Süpürge</option>
+                    <option value="Yıkama Aracı">Yıkama Aracı</option>
+                    <option value="Kurtarıcı Aracı">Kurtarıcı Aracı</option>
+                  </select>
+                </div>
+              </div>
+              <div id="new_brand_wrap">
+                <label class="block font-bold text-slate-600 mb-1">Üst Yapı Markası</label>
+                <select id="new_superstructureBrand" onchange="const c=document.getElementById('new_superstructureBrandCustom'); if(c) c.style.display=this.value==='__CUSTOM__'?'block':'none';" class="w-full px-3 py-2 bg-emerald-50 border border-emerald-300 text-[#007a29] font-bold rounded-lg">
+                  ${brands.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join("")}
+                  <option value="__CUSTOM__">+ Farklı Üst Yapı Markası Ekle...</option>
+                </select>
+                <input id="new_superstructureBrandCustom" type="text" placeholder="Yeni üst yapı markasını yazın (Örn: Aebi Schmidt)" style="display:none;" class="w-full mt-1.5 px-3 py-2 bg-slate-50 border border-emerald-400 text-slate-900 rounded-lg" />
+              </div>
+              <div>
+                <label class="block font-bold text-slate-600 mb-1">Marka / Model</label>
+                <input id="new_brandModel" placeholder="Örn: Ford 2024 model" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
+              </div>
+              <button type="submit" class="w-full py-2.5 bg-[#009634] hover:bg-[#007a29] text-white font-bold rounded-lg cursor-pointer shadow-sm">Kaydet</button>
             </form>
           </div>
         </div>
