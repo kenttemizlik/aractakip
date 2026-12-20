@@ -10,6 +10,22 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="logo-1.png" />
   <title>İSTAÇ | Kent Temizlik Mekanik — Araç & Fırça Takip Yönetim Sistemi</title>
+  <script>
+    window.onunhandledrejection = function(e) {
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      return true;
+    };
+    window.addEventListener("unhandledrejection", function(e) {
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener("error", function(e) {
+      if (e && e.target && (e.target.tagName === "SCRIPT" || e.target.tagName === "LINK")) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+      }
+    }, true);
+  </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -161,12 +177,14 @@
     let cloudConnected = false;
 
     try {
-      if (typeof firebase !== "undefined") {
+      if (typeof firebase !== "undefined" && firebase.apps && firebase.apps.length === 0) {
         firebase.initializeApp(firebaseConfig);
+        db = firebase.database();
+      } else if (typeof firebase !== "undefined" && firebase.apps && firebase.apps.length > 0) {
         db = firebase.database();
       }
     } catch (e) {
-      console.error("Firebase başlatma hatası:", e);
+      db = null;
     }
 
     const LOCATIONS = [
@@ -341,6 +359,7 @@
         breakSubReason: "",
         serial: "",
         hours: "",
+        date: "",
         note: ""
       },
       docFilterMode: "urgent",
@@ -966,6 +985,7 @@
         breakSubReason: "",
         serial: "",
         hours: "",
+        date: todayISO(),
         note: ""
       };
     }
@@ -991,6 +1011,7 @@
           breakSubReason: "",
           serial: "",
           hours: "",
+          date: todayISO(),
           note: ""
         };
       } else {
@@ -1003,6 +1024,7 @@
           breakSubReason: "",
           serial: "",
           hours: "",
+          date: todayISO(),
           note: ""
         };
       }
@@ -1093,6 +1115,7 @@
         : null;
 
       const isFaultyMeter = Boolean(v.meterFaulty);
+      const isAdmin = state.currentUser?.role === "admin";
       const hoursCleaned = String(state.wizard.hours || "").replace(/\D/g, "").trim();
 
       if (!isFaultyMeter && hoursCleaned === "") {
@@ -1145,7 +1168,7 @@
         }
       }
       const noteVal = String(state.wizard.note || "").trim();
-      const dateVal = todayISO();
+      const dateVal = (isAdmin && state.wizard.date) ? state.wizard.date : todayISO();
       const oldSerial = currentBrush.serial || "-";
       const actorName = state.currentUser?.fullName || "Personel";
       const vehicleLoc = v.location || "Ümraniye";
@@ -1419,13 +1442,75 @@
       if (!v || !Array.isArray(v.brushHistory)) return;
       const idx = v.brushHistory.findIndex(e => e.id === entryId);
       if (idx === -1) return;
+      const entry = v.brushHistory[idx];
       state.confirmDialog = {
         title: "Fırça Kaydını Sil",
-        desc: "Bu kaydı silmek istediğinize emin misiniz?",
+        desc: "Bu kaydı silmek istediğinize emin misiniz? (Stoktan düşülen fırça depoya otomatik iade edilecektir.)",
         onConfirm: () => {
           v.brushHistory.splice(idx, 1);
+
+          // Silinen kayıt bir fırça değişimiyse, hem fırça sayaç verisini geri al hem de stoka iade et
+          if (entry && entry.type === "replace") {
+            if (v.brushes && entry.brushKey && v.brushes[entry.brushKey]) {
+              const bKey = entry.brushKey;
+              const remainingForBrush = v.brushHistory.filter(e => e.type === "replace" && e.brushKey === bKey);
+              if (remainingForBrush.length > 0) {
+                const latest = remainingForBrush[0];
+                v.brushes[bKey] = {
+                  date: latest.date || "",
+                  hours: latest.newHours !== null && latest.newHours !== undefined ? latest.newHours : "",
+                  serial: latest.newSerial && latest.newSerial !== "-" ? latest.newSerial : ""
+                };
+              } else {
+                v.brushes[bKey] = {
+                  date: "",
+                  hours: entry.prevHours !== null && entry.prevHours !== undefined ? entry.prevHours : "",
+                  serial: entry.oldSerial && entry.oldSerial !== "-" ? entry.oldSerial : ""
+                };
+              }
+            }
+
+            const targetLoc = entry.location || v.location || "Ümraniye";
+            const stockInfo = entry.stockKey
+              ? {
+                  key: entry.stockKey,
+                  brandName: entry.brandName || null,
+                  qty: Number(entry.stockQty) || (entry.stockKey === "ravo" ? 2 : 1),
+                  label: entry.stockKey === "centerBrand" && entry.brandName
+                    ? `${normalizeSuperstructureBrand(entry.brandName)} Orta Fırça`
+                    : (entry.stockKey === "ravo" ? "Ravo Fırçası" : "Çelik Yan Fırça")
+                }
+              : getStockCategoryForBrush(v, entry.brushKey);
+
+            if (stockInfo) {
+              const refundQty = Number(stockInfo.qty) || 1;
+              const locStk = normalizeLocationStock(state.locationStocks[targetLoc]);
+              if (stockInfo.key === "centerBrand" && stockInfo.brandName) {
+                const bName = normalizeSuperstructureBrand(stockInfo.brandName);
+                locStk.centerByBrand[bName] = (Number(locStk.centerByBrand[bName]) || 0) + refundQty;
+              } else {
+                locStk[stockInfo.key] = (Number(locStk[stockInfo.key]) || 0) + refundQty;
+              }
+              locStk.logs.unshift({
+                id: "sl_" + Date.now(),
+                type: "in",
+                location: targetLoc,
+                stockKey: stockInfo.key,
+                brandName: stockInfo.brandName || null,
+                label: stockInfo.label,
+                qty: refundQty,
+                date: todayISO(),
+                note: `${v.plate} — Hatalı kayıt silindi, ${entry.brushLabel || stockInfo.label} stoka iade edildi`,
+                by: state.currentUser?.fullName || "Yönetici"
+              });
+              if (locStk.logs.length > 60) locStk.logs = locStk.logs.slice(0, 60);
+              state.locationStocks[targetLoc] = locStk;
+              saveLocationStocks();
+            }
+          }
+
           saveVehicles();
-          showToast("Kayıt silindi.");
+          showToast("Kayıt silindi ve fırça stoka geri iade edildi.");
         }
       };
       render();
@@ -1494,7 +1579,6 @@
           ? normalizeSuperstructureBrand(brandCustom)
           : normalizeSuperstructureBrand(brandSel);
 
-        // Yeni üst yapı markası eklendiyse ilgili lokasyonun orta fırça stoğunda otomatik oluştur
         if (superstructureBrand) {
           const locStk = normalizeLocationStock(state.locationStocks[targetLoc]);
           if (locStk.centerByBrand[superstructureBrand] === undefined) {
@@ -1718,14 +1802,14 @@
         const typeTitle = state.brushTypeFilter && state.brushTypeFilter !== "Tümü" ? `${state.brushTypeFilter.toUpperCase()} DEĞİŞİM RAPORU` : "FIRÇA DEĞİŞİM RAPORU";
 
         const container = document.createElement("div");
-        container.style.width = "1060px";
-        container.style.padding = "22px 28px";
+        container.style.width = "1040px";
+        container.style.padding = "18px 24px 28px 24px";
         container.style.background = "#ffffff";
         container.style.color = "#0f172a";
         container.innerHTML = `
-          <div style="display:flex; align-items:center; justify-content:space-between; border-bottom:3px solid #009634; padding-bottom:12px; margin-bottom:14px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; border-bottom:3px solid #009634; padding-bottom:10px; margin-bottom:12px;">
             <div style="display:flex; align-items:center; gap:14px;">
-              <img src="logo-1.png" alt="İSTAÇ" style="height:44px; width:auto; object-fit:contain;" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-block';" />
+              <img src="logo-1.png" alt="İSTAÇ" style="height:40px; width:auto; object-fit:contain;" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-block';" />
               <span style="display:none; font-size:20px; font-weight:900; color:#009634; letter-spacing:0.04em;">İSTAÇ</span>
               <div style="border-left:2px solid #009634; padding-left:14px;">
                 <div style="font-size:15px; font-weight:900; color:#0f172a;">İSTAÇ İSTANBUL ÇEVRE YÖNETİMİ SAN. TİC. AŞ</div>
@@ -1738,64 +1822,64 @@
             </div>
           </div>
 
-          <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:10px;">
-            <div style="border:1.5px solid #334155; border-radius:6px; padding:9px; text-align:center; background:#f8fafc;">
-              <div style="font-size:11px; font-weight:700;">Toplam Kayıt:</div>
-              <div style="font-size:17px; font-weight:900;">${totalChanges} Adet</div>
+          <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:8px;">
+            <div style="border:1.5px solid #334155; border-radius:6px; padding:7px; text-align:center; background:#f8fafc;">
+              <div style="font-size:10px; font-weight:700;">Toplam Kayıt:</div>
+              <div style="font-size:16px; font-weight:900;">${totalChanges} Adet</div>
             </div>
-            <div style="border:1.5px solid #334155; border-radius:6px; padding:9px; text-align:center; background:#f8fafc;">
-              <div style="font-size:11px; font-weight:700;">Ortalama Ömür (Tümü):</div>
-              <div style="font-size:17px; font-weight:900;">${avgHours} saat</div>
+            <div style="border:1.5px solid #334155; border-radius:6px; padding:7px; text-align:center; background:#f8fafc;">
+              <div style="font-size:10px; font-weight:700;">Ortalama Ömür (Tümü):</div>
+              <div style="font-size:16px; font-weight:900;">${avgHours} saat</div>
             </div>
-            <div style="border:1.5px solid #b91c1c; border-radius:6px; padding:9px; text-align:center; background:#fef2f2;">
-              <div style="font-size:11px; font-weight:700; color:#991b1b;">İade / Garanti Kapsamı:</div>
-              <div style="font-size:17px; font-weight:900; color:#b91c1c;">${returnCount} Adet</div>
+            <div style="border:1.5px solid #b91c1c; border-radius:6px; padding:7px; text-align:center; background:#fef2f2;">
+              <div style="font-size:10px; font-weight:700; color:#991b1b;">İade / Garanti Kapsamı:</div>
+              <div style="font-size:16px; font-weight:900; color:#b91c1c;">${returnCount} Adet</div>
             </div>
-            <div style="border:1.5px solid #334155; border-radius:6px; padding:9px; text-align:center; background:#f8fafc;">
-              <div style="font-size:11px; font-weight:700;">İade Oranı:</div>
-              <div style="font-size:17px; font-weight:900;">%${returnRate}</div>
-            </div>
-          </div>
-
-          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:14px;">
-            <div style="border:1.5px solid #1D428A; border-left:5px solid #1D428A; border-radius:6px; padding:8px; text-align:center; background:#eff6ff;">
-              <div style="font-size:11px; font-weight:700; color:#1D428A;">Çelik Yan Fırça Ortalama Ömür:</div>
-              <div style="font-size:16px; font-weight:900;">${avgSteel} saat</div>
-            </div>
-            <div style="border:1.5px solid #009634; border-left:5px solid #009634; border-radius:6px; padding:8px; text-align:center; background:#ecfdf5;">
-              <div style="font-size:11px; font-weight:700; color:#007a29;">Orta Fırça Ortalama Ömür:</div>
-              <div style="font-size:16px; font-weight:900;">${avgCenter} saat</div>
-            </div>
-            <div style="border:1.5px solid #475569; border-left:5px solid #475569; border-radius:6px; padding:8px; text-align:center; background:#f1f5f9;">
-              <div style="font-size:11px; font-weight:700; color:#334155;">Ravo Fırçası Ortalama Ömür:</div>
-              <div style="font-size:16px; font-weight:900;">${avgRavo} saat</div>
+            <div style="border:1.5px solid #334155; border-radius:6px; padding:7px; text-align:center; background:#f8fafc;">
+              <div style="font-size:10px; font-weight:700;">İade Oranı:</div>
+              <div style="font-size:16px; font-weight:900;">%${returnRate}</div>
             </div>
           </div>
 
-          <table style="width:100%; border-collapse:collapse; font-size:11px;">
+          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px;">
+            <div style="border:1.5px solid #1D428A; border-left:5px solid #1D428A; border-radius:6px; padding:6px; text-align:center; background:#eff6ff;">
+              <div style="font-size:10px; font-weight:700; color:#1D428A;">Çelik Yan Fırça Ortalama Ömür:</div>
+              <div style="font-size:15px; font-weight:900;">${avgSteel} saat</div>
+            </div>
+            <div style="border:1.5px solid #009634; border-left:5px solid #009634; border-radius:6px; padding:6px; text-align:center; background:#ecfdf5;">
+              <div style="font-size:10px; font-weight:700; color:#007a29;">Orta Fırça Ortalama Ömür:</div>
+              <div style="font-size:15px; font-weight:900;">${avgCenter} saat</div>
+            </div>
+            <div style="border:1.5px solid #475569; border-left:5px solid #475569; border-radius:6px; padding:6px; text-align:center; background:#f1f5f9;">
+              <div style="font-size:10px; font-weight:700; color:#334155;">Ravo Fırçası Ortalama Ömür:</div>
+              <div style="font-size:15px; font-weight:900;">${avgRavo} saat</div>
+            </div>
+          </div>
+
+          <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
             <thead>
-              <tr style="background:#cbd5e1;">
-                <th style="border:1px solid #475569; padding:6px;">Durum</th>
-                <th style="border:1px solid #475569; padding:6px;">Tarih</th>
-                <th style="border:1px solid #475569; padding:6px;">Plaka</th>
-                <th style="border:1px solid #475569; padding:6px;">Fırça Tipi</th>
-                <th style="border:1px solid #475569; padding:6px;">Çıkan Seri</th>
-                <th style="border:1px solid #475569; padding:6px;">Takılan Seri</th>
-                <th style="border:1px solid #475569; padding:6px;">Süre</th>
-                <th style="border:1px solid #475569; padding:6px;">Neden</th>
+              <tr style="background:#cbd5e1; page-break-inside:avoid; break-inside:avoid;">
+                <th style="border:1px solid #475569; padding:5px;">Durum</th>
+                <th style="border:1px solid #475569; padding:5px;">Tarih</th>
+                <th style="border:1px solid #475569; padding:5px;">Plaka</th>
+                <th style="border:1px solid #475569; padding:5px;">Fırça Tipi</th>
+                <th style="border:1px solid #475569; padding:5px;">Çıkan Seri</th>
+                <th style="border:1px solid #475569; padding:5px;">Takılan Seri</th>
+                <th style="border:1px solid #475569; padding:5px;">Süre</th>
+                <th style="border:1px solid #475569; padding:5px;">Neden</th>
               </tr>
             </thead>
             <tbody>
               ${records.map(r => `
-                <tr style="background:${isBrushWarrantyReturn(r) ? '#fee2e2' : '#fff'};">
-                  <td style="border:1px solid #475569; padding:5px; text-align:center; font-weight:700;">${isBrushWarrantyReturn(r) ? 'İADE' : (r.meterFaulty ? '[ARIZA]' : '-')}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center;">${formatDateTR(r.date)}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center; font-weight:700;">${escapeHtml(r.plate)}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center;">${escapeHtml(r.brushLabel)}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center;">${escapeHtml(r.oldSerial)}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center;">${escapeHtml(r.newSerial)}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center;">${r.meterFaulty ? 'Arızalı' : formatBrushHours(r.usedHours, true)}</td>
-                  <td style="border:1px solid #475569; padding:5px; text-align:center;">${escapeHtml(r.reasonDetail || r.changeReason || 'Normal Aşınma')}</td>
+                <tr style="background:${isBrushWarrantyReturn(r) ? '#fee2e2' : '#fff'}; page-break-inside:avoid; break-inside:avoid;">
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center; font-weight:700;">${isBrushWarrantyReturn(r) ? 'İADE' : (r.meterFaulty ? '[ARIZA]' : '-')}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${formatDateTR(r.date)}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center; font-weight:700;">${escapeHtml(r.plate)}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.brushLabel)}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.oldSerial)}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.newSerial)}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${r.meterFaulty ? 'Arızalı' : formatBrushHours(r.usedHours, true)}</td>
+                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.reasonDetail || r.changeReason || 'Normal Aşınma')}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1803,12 +1887,23 @@
         `;
         document.body.appendChild(container);
         await html2pdf().set({
-          margin: 6,
+          margin: [8, 6, 12, 6],
           filename: `ISTAC_Firca_Raporu_${todayISO()}.pdf`,
           image: { type: "jpeg", quality: 0.98 },
+          pagebreak: { mode: ["css", "legacy"], avoid: "tr" },
           html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
           jsPDF: { unit: "mm", format: "a4", orientation: "landscape" }
-        }).from(container).save();
+        }).from(container).toPdf().get("pdf").then(function(pdf) {
+          const totalPages = pdf.internal.getNumberOfPages();
+          for (let i = 1; i <= totalPages; i++) {
+            pdf.setPage(i);
+            pdf.setFontSize(9);
+            pdf.setTextColor(71, 85, 105);
+            const pageW = pdf.internal.pageSize.getWidth();
+            const pageH = pdf.internal.pageSize.getHeight();
+            pdf.text(`Sayfa ${i} / ${totalPages}`, pageW - 26, pageH - 5);
+          }
+        }).save();
         document.body.removeChild(container);
         showToast("PDF Rapor indirildi.");
       } catch (err) {
@@ -2067,6 +2162,12 @@
                 ⚠️ Aracın fırça sayaçları arızalı, değişime devam edebilirsiniz.
               </div>
             ` : ''}
+            ${isAdmin ? `
+              <div class="text-left">
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">📅 Değişim Tarihi (Geriye Dönük Kayıt İçin)</label>
+                <input type="date" value="${escapeHtml(w.date || todayISO())}" onchange="state.wizard.date=this.value;" class="w-full px-3 py-2.5 bg-blue-50/70 border border-blue-300 rounded-xl text-sm font-bold text-[#1D428A] focus:outline-none focus:bg-white" />
+              </div>
+            ` : ''}
             <input type="text" inputmode="numeric" value="${escapeHtml(w.hours)}" oninput="state.wizard.hours=this.value.replace(/\\D/g,'');" placeholder="${v.meterFaulty ? 'Opsiyonel (Sayaç Arızalı)' : 'Örn: 1265'}" class="w-full px-4 py-3 bg-slate-50 border-2 border-[#009634] rounded-xl text-center text-2xl font-mono text-[#007a29]" />
             <button onclick="wizardSaveCompletion()" class="w-full py-3.5 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white font-bold cursor-pointer shadow-sm">✓ Fırça Değişimini Kaydet</button>
           </div>
@@ -2076,7 +2177,7 @@
           <div class="bg-white border-2 border-emerald-300 rounded-3xl p-6 space-y-4 text-center shadow-sm">
             <h3 class="text-xl font-extrabold text-[#009634]">✅ Değişim Kaydedildi!</h3>
             <p class="text-xs text-slate-600">${escapeHtml(v.plate)} — ${escapeHtml(w.brushLabel)}</p>
-            ${isAdmin ? `<p class="text-xs font-semibold text-amber-700">Güncel Sayaç: ${v.meterFaulty ? 'Sayaç Arızalı' : `${escapeHtml(w.hours)} saat`}</p>` : ''}
+            ${isAdmin ? `<p class="text-xs font-semibold text-slate-600">Tarih: <strong>${formatDateTR(w.date || todayISO())}</strong> • Güncel Sayaç: <strong class="text-amber-700">${v.meterFaulty ? 'Sayaç Arızalı' : `${escapeHtml(w.hours)} saat`}</strong></p>` : ''}
             <button onclick="wizardBack()" class="w-full py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer">← Geri Dön</button>
           </div>
         `;
@@ -2119,13 +2220,23 @@
           </div>
           <input type="text" value="${escapeHtml(state.search)}" oninput="state.search=this.value; render();" placeholder="Plaka ara..." class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 shadow-sm focus:outline-none focus:border-[#009634]" />
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-            ${filtered.map(v => `
+            ${filtered.map(v => {
+              const ins = getVehicleInsuranceInfo(v);
+              const insp = getVehicleInspectionInfo(v);
+              const insColor = ins.isSpecial ? "bg-slate-100 text-slate-600 border-slate-200" : (ins.days !== null && ins.days <= 30 ? "bg-rose-100 text-rose-800 border-rose-300" : (ins.days !== null && ins.days <= 60 ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-emerald-100/80 text-emerald-800 border-emerald-200"));
+              const inspColor = insp.isSpecial ? "bg-slate-100 text-slate-600 border-slate-200" : (insp.days !== null && insp.days <= 30 ? "bg-rose-100 text-rose-800 border-rose-300" : (insp.days !== null && insp.days <= 60 ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-blue-100/80 text-blue-800 border-blue-200"));
+              return `
               <button onclick="openVehicle('${v.id}')" class="text-left border ${getVehicleCardTheme(v.type)} hover:shadow-md rounded-2xl p-4 cursor-pointer space-y-2 shadow-sm transition">
                 <div class="flex items-center justify-between"><div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>${v.meterFaulty ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-bold">Arızalı</span>' : ''}</div>
                 <div class="text-sm font-bold text-slate-900">${escapeHtml(v.brandModel)}</div>
                 <div class="text-xs font-bold ${getVehicleTypeBadgeColor(v.type)}">${escapeHtml(v.type)}</div>
+                <div class="pt-1.5 border-t border-slate-200/70 flex flex-wrap gap-1">
+                  <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${insColor}">🛡️ Sigorta: ${escapeHtml(ins.label)}</span>
+                  <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${inspColor}">🔧 Muayene: ${escapeHtml(insp.label)}</span>
+                </div>
               </button>
-            `).join("")}
+              `;
+            }).join("")}
           </div>
         </main>
       `;
@@ -2166,7 +2277,7 @@
                   <div>
                     <label class="block font-bold text-slate-600 mb-1">Lokasyon</label>
                     <select id="adm_location" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
-                      ${LOCATIONS.map(l => `<option value="${l}" ${v.location === l ? 'selected' : ''}>${l}</option>`).join("")}
+                      ${LOCATIONS.map(l => `<option value="${l}" ${(v.location || 'Ümraniye') === l ? 'selected' : ''}>${l}</option>`).join("")}
                     </select>
                   </div>
                 ` : ''}
@@ -2179,29 +2290,33 @@
                 </div>
                 <div>
                   <label class="block font-bold text-slate-600 mb-1">Araç Tipi</label>
-                  <select id="adm_type" onchange="const b=document.getElementById('adm_brand_wrap'); if(b) b.style.display=this.value==='Büyük Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                  <select id="adm_type" onchange="const w=document.getElementById('adm_brand_wrap'); if(w) w.style.display=this.value==='Büyük Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
                     <option value="Büyük Süpürge" ${v.type === 'Büyük Süpürge' ? 'selected' : ''}>Büyük Süpürge</option>
                     <option value="Küçük Süpürge" ${v.type === 'Küçük Süpürge' ? 'selected' : ''}>Küçük Süpürge</option>
                     <option value="Yıkama Aracı" ${v.type === 'Yıkama Aracı' ? 'selected' : ''}>Yıkama Aracı</option>
                     <option value="Kurtarıcı Aracı" ${v.type === 'Kurtarıcı Aracı' ? 'selected' : ''}>Kurtarıcı Aracı</option>
                   </select>
                 </div>
-                <div id="adm_brand_wrap" style="display:${v.type === 'Büyük Süpürge' ? 'block' : 'none'};">
-                  <label class="block font-bold text-slate-600 mb-1">Üst Yapı Markası</label>
-                  <select id="adm_superstructureBrand" onchange="const c=document.getElementById('adm_superstructureBrandCustom'); if(c) c.style.display=this.value==='__CUSTOM__'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-[#007a29]">
-                    ${brands.map(b => `<option value="${escapeHtml(b)}" ${curBrand === b ? 'selected' : ''}>${escapeHtml(b)}</option>`).join("")}
-                    <option value="__CUSTOM__" ${isCustomBrand ? 'selected' : ''}>+ Farklı Marka Ekle...</option>
-                  </select>
-                  <input id="adm_superstructureBrandCustom" type="text" placeholder="Yeni üst yapı markası yazın" value="${isCustomBrand ? escapeHtml(curBrand) : ''}" style="display:${isCustomBrand ? 'block' : 'none'};" class="w-full mt-1.5 px-3 py-2 bg-emerald-50 border border-emerald-300 rounded-xl" />
-                </div>
                 <div>
                   <label class="block font-bold text-slate-600 mb-1">Marka / Model</label>
                   <input id="adm_brandModel" type="text" required value="${escapeHtml(v.brandModel)}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
                 </div>
+                <div id="adm_brand_wrap" style="display:${v.type === 'Büyük Süpürge' ? 'block' : 'none'};">
+                  <label class="block font-bold text-slate-600 mb-1">Üst Yapı Markası</label>
+                  <select id="adm_superstructureBrand" onchange="const c=document.getElementById('adm_superstructureBrandCustom'); if(c) c.style.display=this.value==='__CUSTOM__'?'block':'none';" class="w-full px-3 py-2 bg-emerald-50 border border-emerald-300 text-[#007a29] font-bold rounded-xl">
+                    ${brands.map(b => `<option value="${escapeHtml(b)}" ${curBrand === b ? 'selected' : ''}>${escapeHtml(b)}</option>`).join("")}
+                    <option value="__CUSTOM__" ${isCustomBrand ? 'selected' : ''}>+ Yeni Marka Ekle...</option>
+                  </select>
+                  <input id="adm_superstructureBrandCustom" type="text" value="${isCustomBrand ? escapeHtml(curBrand) : ''}" placeholder="Yeni üst yapı markası" style="display:${isCustomBrand ? 'block' : 'none'};" class="w-full mt-1.5 px-3 py-2 bg-slate-50 border border-emerald-400 rounded-xl" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Sigorta Bitiş Tarihi</label>
+                  <input id="adm_insuranceEndDate" type="date" value="${escapeHtml(v.insuranceEndDate || '')}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
+                </div>
                 <div>
                   <label class="block font-bold text-slate-600 mb-1">Muayene Durumu</label>
                   <select id="adm_inspectionStatus" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
-                    <option value="Tarih" ${v.inspection !== 'Muaf' && v.inspection !== 'Kiralık' ? 'selected' : ''}>Tarihli</option>
+                    <option value="Tarih" ${v.inspection !== 'Muaf' && v.inspection !== 'Kiralık' ? 'selected' : ''}>Tarih Takibi</option>
                     <option value="Muaf" ${v.inspection === 'Muaf' ? 'selected' : ''}>Muaf</option>
                     <option value="Kiralık" ${v.inspection === 'Kiralık' ? 'selected' : ''}>Kiralık</option>
                   </select>
@@ -2211,60 +2326,165 @@
                   <input id="adm_inspectionEndDate" type="date" value="${escapeHtml(v.inspectionEndDate || '')}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
                 </div>
                 <div>
-                  <label class="block font-bold text-slate-600 mb-1">Sigorta Bitiş Tarihi</label>
-                  <input id="adm_insuranceEndDate" type="date" value="${escapeHtml(v.insuranceEndDate || '')}" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
-                </div>
-                <div>
                   <label class="block font-bold text-slate-600 mb-1">Kapasite (opsiyonel)</label>
                   <input id="adm_capacity" type="text" value="${escapeHtml(v.capacity || '')}" placeholder="Örn: 9.000 LT" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl" />
                 </div>
               </div>
-              <div class="flex justify-end gap-2 pt-2">
-                <button type="button" onclick="state.editModeAdmin=false; render();" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">Vazgeç</button>
-                <button type="submit" class="px-5 py-2 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-bold cursor-pointer shadow-sm">✓ Değişiklikleri Kaydet</button>
+              <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="state.editModeAdmin=false; render();" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">İptal</button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-bold cursor-pointer shadow-sm">Değişiklikleri Kaydet</button>
               </div>
             </form>
           ` : `
-            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-bold uppercase text-[#1D428A]">📋 Araç Künyesi & Evrak Durumu</h4>
-                <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">📍 ${escapeHtml(v.location || 'Ümraniye')}</span>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs">
+              <div><div class="text-slate-500 font-semibold">Lokasyon</div><div class="font-bold text-slate-900 mt-0.5">📍 ${escapeHtml(v.location || 'Ümraniye')}</div></div>
+              <div><div class="text-slate-500 font-semibold">Sahiplik / Tip</div><div class="font-bold text-slate-900 mt-0.5">${escapeHtml(v.ownership)} • ${escapeHtml(v.type)}</div></div>
+              <div><div class="text-slate-500 font-semibold">Marka / Model</div><div class="font-bold text-slate-900 mt-0.5">${escapeHtml(v.brandModel)}</div></div>
+              <div><div class="text-slate-500 font-semibold">Üst Yapı Markası</div><div class="font-bold text-[#007a29] mt-0.5">${escapeHtml(v.superstructureBrand || '-')}</div></div>
+              <div>
+                <div class="text-slate-500 font-semibold">Sigorta</div>
+                <div class="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <span>${escapeHtml(insInfo.label)}</span>
+                  ${!insInfo.isSpecial ? `<button onclick="renewVehicleDocOneYear('${v.id}','insurance')" class="text-[10px] text-[#009634] underline cursor-pointer font-bold">+1 Yıl</button>` : ''}
+                </div>
               </div>
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <div class="text-[10px] text-slate-500 font-semibold">Araç Tipi / Sahiplik</div>
-                  <div class="font-bold text-slate-900 mt-0.5">${escapeHtml(v.type)}</div>
-                  <div class="text-[10px] text-[#1D428A] font-semibold">${escapeHtml(v.ownership)}</div>
-                </div>
-                <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <div class="text-[10px] text-slate-500 font-semibold">Marka / Model</div>
-                  <div class="font-bold text-slate-900 mt-0.5">${escapeHtml(v.brandModel)}</div>
-                  ${v.capacity ? `<div class="text-[10px] text-slate-500">${escapeHtml(v.capacity)}</div>` : ''}
-                </div>
-                <div class="p-2.5 rounded-xl ${v.type === 'Büyük Süpürge' ? 'bg-emerald-50/80 border-emerald-200' : 'bg-slate-50 border-slate-200'} border">
-                  <div class="text-[10px] ${v.type === 'Büyük Süpürge' ? 'text-[#007a29]' : 'text-slate-500'} font-semibold">Üst Yapı Markası</div>
-                  <div class="font-extrabold ${v.type === 'Büyük Süpürge' ? 'text-[#009634]' : 'text-slate-500'} mt-0.5">${v.type === 'Büyük Süpürge' ? escapeHtml(curBrand) : '-'}</div>
-                </div>
-                <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <div>
-                    <div class="text-[10px] text-slate-500 font-semibold">Sigorta: <strong class="${insInfo.days !== null && insInfo.days <= 30 ? 'text-rose-600' : 'text-slate-900'}">${escapeHtml(insInfo.label)}</strong></div>
-                    ${v.ownership !== 'Kiralık' ? `<button onclick="renewVehicleDocOneYear('${v.id}','insurance')" class="text-[9px] font-bold text-[#1D428A] underline cursor-pointer">+1 Yıl Yenile</button>` : ''}
-                  </div>
-                  <div class="pt-1 border-t border-slate-200">
-                    <div class="text-[10px] text-slate-500 font-semibold">Muayene: <strong class="${inspInfo.days !== null && inspInfo.days <= 30 ? 'text-rose-600' : 'text-slate-900'}">${escapeHtml(inspInfo.label)}</strong></div>
-                    ${!inspInfo.isSpecial ? `<button onclick="renewVehicleDocOneYear('${v.id}','inspection')" class="text-[9px] font-bold text-[#007a29] underline cursor-pointer">+1 Yıl Yenile</button>` : ''}
-                  </div>
+              <div>
+                <div class="text-slate-500 font-semibold">Muayene</div>
+                <div class="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <span>${escapeHtml(inspInfo.label)}</span>
+                  ${!inspInfo.isSpecial ? `<button onclick="renewVehicleDocOneYear('${v.id}','inspection')" class="text-[10px] text-[#1D428A] underline cursor-pointer font-bold">+1 Yıl</button>` : ''}
                 </div>
               </div>
             </div>
           `}
 
-          <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-            <h4 class="text-xs font-bold uppercase text-[#1D428A] mb-3">Fırça Geçmişi</h4>
-            ${(v.brushHistory || []).length === 0 ? '<p class="text-xs text-slate-500">Kayıt yok.</p>' : v.brushHistory.map(e => `
-              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 mb-2 text-xs text-slate-800 flex justify-between items-center">
-                <span>${escapeHtml(e.text)}</span>
-                <button onclick="deleteBrushHistoryEntry('${v.id}','${e.id}')" class="px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold cursor-pointer">Sil</button>
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <h4 class="text-xs font-extrabold uppercase text-[#1D428A]">Fırça Değişim Geçmişi</h4>
+            ${(!Array.isArray(v.brushHistory) || v.brushHistory.length === 0) ? `
+              <p class="text-xs text-slate-500">Bu araca ait henüz fırça değişim kaydı bulunmuyor.</p>
+            ` : `
+              <div class="space-y-2">
+                ${v.brushHistory.map(e => `
+                  <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="space-y-0.5">
+                      <div class="font-semibold text-slate-800">${escapeHtml(e.text)}</div>
+                      ${e.by ? `<span class="inline-block px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D428A]">👤 ${escapeHtml(e.by)}</span>` : ''}
+                    </div>
+                    <button onclick="deleteBrushHistoryEntry('${v.id}','${e.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold cursor-pointer shrink-0">Sil</button>
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </div>
+        </main>
+      `;
+    }
+
+    function exportDocReportCSV() {
+      const headers = ["Lokasyon", "Plaka", "Sahiplik", "Araç Tipi", "Sigorta Bitiş", "Sigorta Kalan", "Muayene Bitiş", "Muayene Durum"];
+      const rows = getSortedVehicles(getScopedVehicles()).map(v => {
+        const ins = getVehicleInsuranceInfo(v);
+        const insp = getVehicleInspectionInfo(v);
+        return [
+          v.location || "Ümraniye",
+          v.plate,
+          v.ownership,
+          v.type,
+          ins.endDate ? formatDateTR(ins.endDate) : "-",
+          ins.label,
+          insp.endDate ? formatDateTR(insp.endDate) : "-",
+          insp.label
+        ];
+      });
+      downloadCSV(`ISTAC_Sigorta_Muayene_${todayISO()}.csv`, headers, rows);
+    }
+
+    function renderDocReportPage() {
+      const vehicles = getSortedVehicles(getScopedVehicles());
+      let expiredCount = 0, soon30Count = 0, soon60Count = 0;
+
+      const items = vehicles.map(v => {
+        const ins = getVehicleInsuranceInfo(v);
+        const insp = getVehicleInspectionInfo(v);
+        const insUrgent = !ins.isSpecial && ins.days !== null && ins.days <= 30;
+        const inspUrgent = !insp.isSpecial && insp.days !== null && insp.days <= 30;
+        const insSoon60 = !ins.isSpecial && ins.days !== null && ins.days > 30 && ins.days <= 60;
+        const inspSoon60 = !insp.isSpecial && insp.days !== null && insp.days > 30 && insp.days <= 60;
+
+        if ((!ins.isSpecial && ins.days !== null && ins.days < 0) || (!insp.isSpecial && insp.days !== null && insp.days < 0)) expiredCount++;
+        if (insUrgent || inspUrgent) soon30Count++;
+        if (insSoon60 || inspSoon60) soon60Count++;
+
+        return { v, ins, insp, isUrgent: insUrgent || inspUrgent, isSpecialOnly: ins.isSpecial && insp.isSpecial, isMissing: ins.isMissing || insp.isMissing };
+      });
+
+      const mode = state.docFilterMode || "all";
+      const filtered = items.filter(item => {
+        if (mode === "urgent") return item.isUrgent;
+        if (mode === "special") return item.isSpecialOnly;
+        if (mode === "missing") return item.isMissing;
+        return true;
+      });
+
+      const badgeClass = (info) => {
+        if (info.isSpecial) return "bg-slate-100 text-slate-600 border-slate-200";
+        if (info.isMissing) return "bg-slate-100 text-slate-500 border-slate-300";
+        if (info.days !== null && info.days < 0) return "bg-rose-600 text-white border-rose-700";
+        if (info.days !== null && info.days <= 30) return "bg-rose-100 text-rose-800 border-rose-300";
+        if (info.days !== null && info.days <= 60) return "bg-amber-100 text-amber-800 border-amber-300";
+        return "bg-emerald-50 text-emerald-800 border-emerald-200";
+      };
+
+      return `
+        <main class="max-w-5xl mx-auto px-4 py-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button onclick="setView('list')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Araç Listesi</button>
+            <button onclick="exportDocReportCSV()" class="px-4 py-2 rounded-xl bg-[#1D428A] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer shadow-sm">📥 Excel (CSV) İndir</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3 text-center">
+              <div class="text-[11px] font-bold text-rose-700">Süresi Geçen</div>
+              <div class="text-2xl font-extrabold text-rose-800">${expiredCount}</div>
+            </div>
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-center">
+              <div class="text-[11px] font-bold text-amber-700">30 Gün İçinde</div>
+              <div class="text-2xl font-extrabold text-amber-800">${soon30Count}</div>
+            </div>
+            <div class="bg-blue-50 border border-blue-200 rounded-2xl p-3 text-center">
+              <div class="text-[11px] font-bold text-[#1D428A]">31-60 Gün İçinde</div>
+              <div class="text-2xl font-extrabold text-[#1D428A]">${soon60Count}</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button onclick="state.docFilterMode='all'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'all' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300'}">Tümü (${items.length})</button>
+            <button onclick="state.docFilterMode='urgent'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'urgent' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200'}">Acil / ≤30 Gün (${items.filter(x => x.isUrgent).length})</button>
+            <button onclick="state.docFilterMode='special'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'special' ? 'bg-slate-600 text-white border-slate-600' : 'bg-white text-slate-700 border-slate-300'}">Muaf / Kiralık (${items.filter(x => x.isSpecialOnly).length})</button>
+            <button onclick="state.docFilterMode='missing'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'missing' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-200'}">Girilmeyenler (${items.filter(x => x.isMissing).length})</button>
+          </div>
+
+          <div class="space-y-2.5">
+            ${filtered.length === 0 ? `<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">Bu filtreye uygun araç bulunamadı.</div>` : filtered.map(({ v, ins, insp }) => `
+              <div class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                  <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
+                  <div>
+                    <div class="text-xs font-bold text-slate-900">${escapeHtml(v.brandModel)}</div>
+                    <div class="text-[10px] text-slate-500">${escapeHtml(v.type)} • ${escapeHtml(v.ownership)} • 📍 ${escapeHtml(v.location || 'Ümraniye')}</div>
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 text-[11px]">
+                  <div class="px-2.5 py-1 rounded-xl border font-bold ${badgeClass(ins)}">
+                    🛡️ Sigorta: ${escapeHtml(ins.label)}
+                    ${!ins.isSpecial ? `<button onclick="renewVehicleDocOneYear('${v.id}','insurance')" class="ml-1.5 underline cursor-pointer font-extrabold">+1 Yıl</button>` : ''}
+                  </div>
+                  <div class="px-2.5 py-1 rounded-xl border font-bold ${badgeClass(insp)}">
+                    🔧 Muayene: ${escapeHtml(insp.label)}
+                    ${!insp.isSpecial ? `<button onclick="renewVehicleDocOneYear('${v.id}','inspection')" class="ml-1.5 underline cursor-pointer font-extrabold">+1 Yıl</button>` : ''}
+                  </div>
+                  <button onclick="openVehicle('${v.id}')" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-bold cursor-pointer">Künye →</button>
+                </div>
               </div>
             `).join("")}
           </div>
@@ -2319,7 +2539,15 @@
           </div>
 
           <div class="space-y-2">
-            ${records.map(r => `<div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-800 flex justify-between shadow-sm"><span><strong>${escapeHtml(r.plate)}</strong> • ${escapeHtml(r.brushLabel)} (${escapeHtml(r.newSerial)})</span><span class="font-bold text-slate-700">${r.meterFaulty ? 'Sayaç Arızalı' : formatBrushHours(r.usedHours, true)}</span></div>`).join("")}
+            ${records.map(r => `
+              <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-800 flex flex-wrap justify-between items-center gap-2 shadow-sm">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span><strong>${escapeHtml(r.plate)}</strong> • ${escapeHtml(r.brushLabel)} (${escapeHtml(r.newSerial)})</span>
+                  ${r.by ? `<span class="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D428A]">👤 ${escapeHtml(r.by)}</span>` : ''}
+                </div>
+                <span class="font-bold text-slate-700">${r.meterFaulty ? 'Sayaç Arızalı' : formatBrushHours(r.usedHours, true)}</span>
+              </div>
+            `).join("")}
           </div>
         </main>
       `;
@@ -2439,7 +2667,10 @@
           <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
             <div class="flex justify-between items-center">
               <div>
-                <h3 class="font-bold text-slate-900">Kullanıcı Yönetimi</h3>
+                <h3 class="font-bold text-slate-900 flex items-center gap-2">
+                  <span>Kullanıcı Yönetimi</span>
+                  ${!isMain ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-[#007a29] border border-emerald-200 text-[10px] font-bold">Operatör: ${visibleUsers.length}</span>` : ''}
+                </h3>
                 <p class="text-[10px] text-slate-500 mt-0.5">
                   ${isMain ? 'Ana Yönetici: Tüm lokasyonların Yönetici hesapları' : `${escapeHtml(userLoc)} Lokasyonu: Operatör hesapları`}
                 </p>
@@ -2457,7 +2688,7 @@
                 <select id="nu_location" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">${LOCATIONS.map(l => `<option value="${l}">${l}</option>`).join("")}</select>
               ` : `
                 <div class="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-[#007a29] font-bold">
-                  Rol: Operatör • Lokasyon: ${escapeHtml(userLoc)}
+                  Rol: Operatör (${visibleUsers.length}) • Lokasyon: ${escapeHtml(userLoc)}
                 </div>
               `}
               <input id="nu_user" placeholder="Kullanıcı Adı" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg" />
@@ -2473,16 +2704,17 @@
                 </p>
               ` : visibleUsers.map(u => {
                 const isMainRow = u.username === "kadir5216" || u.isMainAdmin === true;
+                const locOpCount = state.users.filter(x => x.role === "operator" && (x.location || "Ümraniye") === (u.location || "Ümraniye")).length;
                 const badgeHTML = isMainRow
                   ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-bold">Ana Yönetici</span>'
                   : (u.role === "admin"
-                    ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Yöneticisi</span>`
+                    ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Yöneticisi</span> <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-[#007a29] border border-emerald-200 text-[9px] font-bold">Operatör: ${locOpCount}</span>`
                     : `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Operatörü</span>`);
                 return `
                   <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex justify-between items-center gap-2 text-xs text-slate-800">
                     <div class="min-w-0">
                       <div class="font-bold truncate">${escapeHtml(u.fullName)} <span class="font-normal text-slate-500">(${escapeHtml(u.username)})</span></div>
-                      <div class="mt-0.5">${badgeHTML}</div>
+                      <div class="mt-0.5 flex flex-wrap gap-1">${badgeHTML}</div>
                     </div>
                     ${u.username !== 'kadir5216' ? `<button onclick="deleteUser('${u.id}')" class="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded cursor-pointer shrink-0 font-bold">Sil</button>` : '<span class="text-amber-700 font-bold shrink-0">Ana</span>'}
                   </div>
