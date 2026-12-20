@@ -2196,6 +2196,18 @@
 
     function renderMainListSection(scopedVehicles, activeStock, totalBrushStockCount) {
       const filtered = getSortedVehicles(scopedVehicles.filter(v => !state.search || v.plate.toLowerCase().includes(state.search.toLowerCase())));
+      let urgentInsCount = 0;
+      let urgentInspCount = 0;
+      let urgentTotalCount = 0;
+      scopedVehicles.forEach(v => {
+        const ins = getVehicleInsuranceInfo(v);
+        const insp = getVehicleInspectionInfo(v);
+        const insAlert = !ins.isSpecial && ins.days !== null && ins.days <= 5;
+        const inspAlert = !insp.isSpecial && insp.days !== null && insp.days <= 15;
+        if (insAlert) urgentInsCount++;
+        if (inspAlert) urgentInspCount++;
+        if (insAlert || inspAlert) urgentTotalCount++;
+      });
       const getVehicleCardTheme = (type) => {
         if (type === "Büyük Süpürge") return "bg-emerald-50/80 border-emerald-200 border-l-4 border-l-[#009634] hover:bg-emerald-50 hover:border-[#009634]";
         if (type === "Küçük Süpürge") return "bg-blue-50/80 border-blue-200 border-l-4 border-l-[#1D428A] hover:bg-blue-50 hover:border-[#1D428A]";
@@ -2216,7 +2228,18 @@
             <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm"><div class="text-xs text-slate-500 font-semibold">Toplam Araç</div><div class="text-3xl font-extrabold text-slate-900 mt-1">${scopedVehicles.length}</div></div>
             <button onclick="setView('brushReport')" class="text-left bg-purple-50/70 border border-purple-200 hover:border-purple-400 rounded-2xl p-4 cursor-pointer shadow-sm transition"><div class="text-xs text-purple-700 font-semibold">Fırça Rapor / İade</div><div class="text-sm font-bold text-purple-900 mt-2">Raporu Aç →</div></button>
             <button onclick="setView('stockReport')" class="text-left bg-indigo-50/70 border border-indigo-200 hover:border-indigo-400 rounded-2xl p-4 cursor-pointer shadow-sm transition"><div class="text-xs text-indigo-700 font-semibold">Depo Stok</div><div class="text-3xl font-extrabold text-indigo-900 mt-1">${totalBrushStockCount}</div></button>
-            <button onclick="setView('docReport')" class="text-left bg-amber-50/70 border border-amber-200 hover:border-amber-400 rounded-2xl p-4 cursor-pointer shadow-sm transition"><div class="text-xs text-amber-700 font-semibold">Sigorta / Muayene</div><div class="text-sm font-bold text-amber-900 mt-2">Takip →</div></button>
+            <button onclick="state.docFilterMode = ${urgentTotalCount > 0 ? "'urgent'" : "'all'"}; setView('docReport')" class="text-left border rounded-2xl p-4 cursor-pointer shadow-sm transition ${urgentTotalCount > 0 ? 'bg-rose-50 border-rose-300 hover:border-rose-500' : 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400'}">
+              <div class="text-xs font-semibold ${urgentTotalCount > 0 ? 'text-rose-700' : 'text-emerald-700'}">Sigorta / Muayene</div>
+              ${urgentTotalCount > 0 ? `
+                <div class="text-2xl font-extrabold text-rose-700 mt-0.5 leading-tight">⚠️ ${urgentTotalCount} İkaz</div>
+                <div class="text-[10px] font-bold text-rose-600 mt-1">
+                  ${urgentInsCount > 0 ? `Sigorta ≤5g: ${urgentInsCount}` : ''}${urgentInsCount > 0 && urgentInspCount > 0 ? ' • ' : ''}${urgentInspCount > 0 ? `Muayene ≤15g: ${urgentInspCount}` : ''}
+                </div>
+              ` : `
+                <div class="text-sm font-bold text-emerald-800 mt-2">✓ Tümü Güncel</div>
+                <div class="text-[10px] text-emerald-600 mt-0.5">Sigorta ≤5g / Muayene ≤15g</div>
+              `}
+            </button>
           </div>
           <input type="text" value="${escapeHtml(state.search)}" oninput="state.search=this.value; render();" placeholder="Plaka ara..." class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 shadow-sm focus:outline-none focus:border-[#009634]" />
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -2406,10 +2429,10 @@
       const items = vehicles.map(v => {
         const ins = getVehicleInsuranceInfo(v);
         const insp = getVehicleInspectionInfo(v);
-        const insUrgent = !ins.isSpecial && ins.days !== null && ins.days <= 30;
-        const inspUrgent = !insp.isSpecial && insp.days !== null && insp.days <= 30;
-        const insSoon60 = !ins.isSpecial && ins.days !== null && ins.days > 30 && ins.days <= 60;
-        const inspSoon60 = !insp.isSpecial && insp.days !== null && insp.days > 30 && insp.days <= 60;
+        const insUrgent = !ins.isSpecial && ins.days !== null && ins.days <= 5;
+        const inspUrgent = !insp.isSpecial && insp.days !== null && insp.days <= 15;
+        const insSoon60 = !ins.isSpecial && ins.days !== null && ins.days > 5 && ins.days <= 60;
+        const inspSoon60 = !insp.isSpecial && insp.days !== null && insp.days > 15 && insp.days <= 60;
 
         if ((!ins.isSpecial && ins.days !== null && ins.days < 0) || (!insp.isSpecial && insp.days !== null && insp.days < 0)) expiredCount++;
         if (insUrgent || inspUrgent) soon30Count++;
@@ -2448,18 +2471,18 @@
               <div class="text-2xl font-extrabold text-rose-800">${expiredCount}</div>
             </div>
             <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-center">
-              <div class="text-[11px] font-bold text-amber-700">30 Gün İçinde</div>
+              <div class="text-[11px] font-bold text-amber-700">Acil İkaz (Sig.≤5 / Mua.≤15)</div>
               <div class="text-2xl font-extrabold text-amber-800">${soon30Count}</div>
             </div>
             <div class="bg-blue-50 border border-blue-200 rounded-2xl p-3 text-center">
-              <div class="text-[11px] font-bold text-[#1D428A]">31-60 Gün İçinde</div>
+              <div class="text-[11px] font-bold text-[#1D428A]">Yaklaşan (≤60 Gün)</div>
               <div class="text-2xl font-extrabold text-[#1D428A]">${soon60Count}</div>
             </div>
           </div>
 
           <div class="flex flex-wrap gap-2">
             <button onclick="state.docFilterMode='all'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'all' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300'}">Tümü (${items.length})</button>
-            <button onclick="state.docFilterMode='urgent'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'urgent' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200'}">Acil / ≤30 Gün (${items.filter(x => x.isUrgent).length})</button>
+            <button onclick="state.docFilterMode='urgent'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'urgent' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200'}">Acil İkaz (${items.filter(x => x.isUrgent).length})</button>
             <button onclick="state.docFilterMode='special'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'special' ? 'bg-slate-600 text-white border-slate-600' : 'bg-white text-slate-700 border-slate-300'}">Muaf / Kiralık (${items.filter(x => x.isSpecialOnly).length})</button>
             <button onclick="state.docFilterMode='missing'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${mode === 'missing' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-200'}">Girilmeyenler (${items.filter(x => x.isMissing).length})</button>
           </div>
@@ -2628,15 +2651,6 @@
               <button type="submit" class="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer shadow-sm">− Fire Olarak Düş</button>
             </form>
           </div>
-        </main>
-      `;
-    }
-
-    function renderDocReportPage() {
-      return `
-        <main class="max-w-4xl mx-auto px-4 py-5 space-y-4">
-          <button onclick="setView('list')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Araç Listesi</button>
-          <div class="bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-600 shadow-sm">Sigorta ve muayene kayıtları araç listesinde takip edilmektedir.</div>
         </main>
       `;
     }
