@@ -1823,32 +1823,56 @@
                   <button onclick="setView('list')" class="text-base font-bold text-slate-900 cursor-pointer">Kent Temizlik Mekanik</button>
                   <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full ${isMainAdmin ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-blue-100 text-blue-800 border border-blue-200'}">${isMainAdmin ? 'Ana Yönetici' : (isAdmin ? `${userLoc} Yöneticisi` : `${userLoc} Operatörü`)}</span>
                 </div>
-                <p class="text-xs text-slate-500">${escapeHtml(state.currentUser.fullName)} • Araç & Fırça Takip</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(state.currentUser.fullName)} • ${cloudConnected ? '<span class="text-[#009634] font-semibold">● Bulut Canlı</span>' : '<span class="text-amber-600 font-semibold">● Yerel Mod</span>'}</p>
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
               ${isMainAdmin ? `
-                <select onchange="state.activeLocationFilter=this.value; render();" class="px-2.5 py-1.5 bg-purple-50 border border-purple-300 text-purple-900 text-xs font-bold rounded-lg">
-                  <option value="Tümü" ${state.activeLocationFilter === 'Tümü' ? 'selected' : ''}>📍 Tüm Lokasyonlar</option>
-                  ${LOCATIONS.map(l => `<option value="${l}" ${state.activeLocationFilter === l ? 'selected' : ''}>📍 ${l}</option>`).join("")}
+                <select onchange="state.activeLocationFilter=this.value; render();" class="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 cursor-pointer">
+                  <option value="Tümü" ${state.activeLocationFilter === 'Tümü' ? 'selected' : ''}>Tüm Lokasyonlar</option>
+                  ${LOCATIONS.map(l => `<option value="${l}" ${state.activeLocationFilter === l ? 'selected' : ''}>${l}</option>`).join("")}
                 </select>
               ` : ''}
               ${isAdmin ? `
-                <button onclick="openQrScannerModal()" class="px-3 py-1.5 bg-[#1D428A] hover:bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer shadow-sm">📷 QR Okut</button>
-                <button onclick="setView('stockReport')" class="px-3 py-1.5 bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-semibold rounded-lg cursor-pointer">📦 Depo Stok (${totalBrushStockCount})</button>
-                <button onclick="state.activeModal='addVehicle'; render();" class="px-3 py-1.5 bg-[#009634] hover:bg-[#007a29] text-white text-xs font-semibold rounded-lg cursor-pointer shadow-sm">+ Yeni Araç</button>
-                <button onclick="state.activeModal='users'; render();" class="px-3 py-1.5 bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg cursor-pointer">👥 Kullanıcılar</button>
-                <button onclick="openQrPrintPage()" class="px-3 py-1.5 bg-purple-50 text-purple-800 border border-purple-200 text-xs font-semibold rounded-lg cursor-pointer">🖨️ QR Etiketler</button>
+                <button onclick="state.activeModal='addVehicle'; render();" class="px-3 py-1.5 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-bold cursor-pointer shadow-sm">+ Araç Ekle</button>
+                <button onclick="state.activeModal='users'; render();" class="px-3 py-1.5 rounded-xl bg-[#1D428A] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer shadow-sm">👥 Kullanıcılar</button>
+                <button onclick="openQrPrintPage()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold cursor-pointer">🖨️ QR Yazdır</button>
               ` : ''}
-              <button onclick="handleLogout()" class="px-3 py-1.5 bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg cursor-pointer">Çıkış</button>
+              <button onclick="handleLogout()" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer">Çıkış</button>
             </div>
           </div>
         </header>
         ${mainContentHTML}
-        ${state.activeModal === "users" && isAdmin ? renderUsersModal() : ""}
-        ${state.activeModal === "addVehicle" && isAdmin ? renderAddVehicleModal() : ""}
+        ${state.activeModal === "users" ? renderUsersModal() : ""}
+        ${state.activeModal === "addVehicle" ? renderAddVehicleModal() : ""}
         ${state.activeModal === "qrScanner" ? renderQrScannerModal() : ""}
         ${state.confirmDialog ? renderConfirmModal() : ""}
+      `;
+    }
+
+    function updateOperatorPlateMatches(val) {
+      state.operatorPlateQuery = val;
+      const box = document.getElementById("operatorPlateResults");
+      if (!box) return;
+      const q = normalizePlateKey(val || "");
+      if (q.length < 2) {
+        box.innerHTML = `<p class="text-xs text-center text-slate-500">Aramak için en az 2 karakter girin.</p>`;
+        return;
+      }
+      const matches = getScopedVehicles().filter(v => v.brushes && normalizePlateKey(v.plate).includes(q));
+      if (matches.length === 0) {
+        box.innerHTML = `<p class="text-xs text-center text-rose-600 font-semibold py-2">Bu plakaya uygun fırçalı araç bulunamadı.</p>`;
+        return;
+      }
+      box.innerHTML = `
+        <div class="space-y-2 max-h-56 overflow-y-auto">
+          ${matches.map(v => `
+            <button onclick="openVehicle('${v.id}')" class="w-full p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 flex items-center justify-between cursor-pointer transition">
+              <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
+              <span class="text-xs font-bold text-[#009634]">Seç →</span>
+            </button>
+          `).join("")}
+        </div>
       `;
     }
 
@@ -1880,24 +1904,27 @@
             ${state.operatorPlateMode ? `
               <div class="pt-3 border-t border-slate-200 space-y-3 text-left">
                 <input
+                  id="operatorPlateInput"
                   type="text"
                   value="${escapeHtml(state.operatorPlateQuery)}"
-                  oninput="state.operatorPlateQuery = this.value; render();"
+                  oninput="updateOperatorPlateMatches(this.value)"
                   placeholder="Plaka yazın (Örn: 34 08 4500)"
                   autofocus
                   class="w-full px-4 py-3 bg-slate-50 border-2 border-[#009634] rounded-xl text-center text-base font-mono font-bold text-slate-900 uppercase focus:outline-none focus:bg-white"
                 />
-                ${q.length >= 2 ? (matches.length > 0 ? `
-                  <div class="space-y-2 max-h-56 overflow-y-auto">
-                    ${matches.map(v => `
-                      <button onclick="openVehicle('${v.id}')" class="w-full p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 flex items-center justify-between cursor-pointer transition">
-                        <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
-                        <span class="text-xs font-bold text-[#009634]">Seç →</span>
-                      </button>
-                    `).join("")}
-                  </div>
-                ` : `<p class="text-xs text-center text-rose-600 font-semibold py-2">Bu plakaya uygun fırçalı araç bulunamadı.</p>`)
-                : `<p class="text-xs text-center text-slate-500">Aramak için en az 2 karakter girin.</p>`}
+                <div id="operatorPlateResults">
+                  ${q.length >= 2 ? (matches.length > 0 ? `
+                    <div class="space-y-2 max-h-56 overflow-y-auto">
+                      ${matches.map(v => `
+                        <button onclick="openVehicle('${v.id}')" class="w-full p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 flex items-center justify-between cursor-pointer transition">
+                          <div class="plate-badge"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
+                          <span class="text-xs font-bold text-[#009634]">Seç →</span>
+                        </button>
+                      `).join("")}
+                    </div>
+                  ` : `<p class="text-xs text-center text-rose-600 font-semibold py-2">Bu plakaya uygun fırçalı araç bulunamadı.</p>`)
+                  : `<p class="text-xs text-center text-slate-500">Aramak için en az 2 karakter girin.</p>`}
+                </div>
               </div>
             ` : ''}
           </div>
