@@ -1205,7 +1205,7 @@
       if (w.step === 3) { w.step = w.reason === "Kırılması" ? 25 : 2; render(); return; }
       if (w.step === 25) { w.step = 2; render(); return; }
       if (w.step === 2) {
-        if (v && v.type === "Küçük Süpürge") {
+        if (v && (v.type === "Küçük Süpürge" || v.type === "Orta Boy Süpürge" || v.type === "Küçük Boy Süpürge") && v.brushes && v.brushes.main) {
           if (isOperator) closeVehicle();
           else { resetWizardState(); render(); }
         } else {
@@ -1422,6 +1422,85 @@
       showToast(`${v.plate} için Sayaç Arızalı Modu ${v.meterFaulty ? 'AÇILDI' : 'KAPATILDI'}.`);
     }
 
+    function resetBrushMeter(vehicleId, brushKey, brushLabel) {
+      if (state.currentUser?.role !== "admin") {
+        showToast("Sayaç sıfırlama yetkisi yalnızca Yönetici ve Ana Yöneticiye aittir.", "error");
+        return;
+      }
+      const v = state.vehicles.find(x => x.id === vehicleId);
+      if (!v || !v.brushes || !v.brushes[brushKey]) return;
+      const oldHours = v.brushes[brushKey].hours !== "" && v.brushes[brushKey].hours !== undefined && v.brushes[brushKey].hours !== null
+        ? Number(v.brushes[brushKey].hours)
+        : 0;
+
+      state.confirmDialog = {
+        title: `🔄 ${brushLabel} Sayacını Sıfırla`,
+        desc: `${v.plate} aracının ${brushLabel} sayacı (${oldHours} saat) 0 saat olarak sıfırlanacak. Sonraki fırça değişimleri 0 saat üzerinden sayılmaya başlayacaktır. Emin misiniz?`,
+        confirmLabel: "Evet, 0 Saat Yap",
+        onConfirm: () => {
+          v.brushes[brushKey].hours = 0;
+          if (!Array.isArray(v.brushHistory)) v.brushHistory = [];
+          const actorName = state.currentUser?.fullName || "Yönetici";
+          const dateVal = todayISO();
+          v.brushHistory.unshift({
+            id: "bm_" + Date.now(),
+            type: "meter_update",
+            location: v.location || "Ümraniye",
+            brushKey,
+            brushLabel,
+            date: dateVal,
+            prevHours: oldHours,
+            newHours: 0,
+            text: `${formatDateTR(dateVal)} — ${brushLabel} sayacı sıfırlandı (${oldHours} → 0 saat)`,
+            by: actorName
+          });
+          saveVehicles();
+          render();
+          showToast(`${brushLabel} sayacı 0 saat olarak sıfırlandı.`);
+        }
+      };
+      render();
+    }
+
+    function saveEditedBrushMeter(vehicleId, brushKey, brushLabel) {
+      if (state.currentUser?.role !== "admin") {
+        showToast("Sayaç düzenleme yetkisi yalnızca Yönetici ve Ana Yöneticiye aittir.", "error");
+        return;
+      }
+      const v = state.vehicles.find(x => x.id === vehicleId);
+      if (!v || !v.brushes || !v.brushes[brushKey]) return;
+      const inputEl = document.getElementById(`meter_edit_${v.id}_${brushKey}`);
+      const rawVal = String(inputEl?.value || "").replace(/\D/g, "").trim();
+      if (rawVal === "") {
+        showToast("Lütfen geçerli bir sayaç saati girin.", "error");
+        return;
+      }
+      const newHours = Math.max(0, Math.round(Number(rawVal)));
+      const oldHours = v.brushes[brushKey].hours !== "" && v.brushes[brushKey].hours !== undefined && v.brushes[brushKey].hours !== null
+        ? Number(v.brushes[brushKey].hours)
+        : 0;
+
+      v.brushes[brushKey].hours = newHours;
+      if (!Array.isArray(v.brushHistory)) v.brushHistory = [];
+      const actorName = state.currentUser?.fullName || "Yönetici";
+      const dateVal = todayISO();
+      v.brushHistory.unshift({
+        id: "bm_" + Date.now(),
+        type: "meter_update",
+        location: v.location || "Ümraniye",
+        brushKey,
+        brushLabel,
+        date: dateVal,
+        prevHours: oldHours,
+        newHours,
+        text: `${formatDateTR(dateVal)} — ${brushLabel} sayacı düzenlendi (${oldHours} → ${newHours} saat)`,
+        by: actorName
+      });
+      saveVehicles();
+      render();
+      showToast(`${brushLabel} sayacı ${newHours} saat olarak güncellendi.`);
+    }
+
     function addOneYearToDateISO(baseIsoStr) {
       const parts = (baseIsoStr || "").split("T")[0].split("-");
       const d = parts.length === 3
@@ -1474,6 +1553,9 @@
         const brandSel = document.getElementById("adm_superstructureBrand")?.value || "Bucher";
         const brandCustom = document.getElementById("adm_superstructureBrandCustom")?.value.trim() || "";
         v.superstructureBrand = brandSel === "__CUSTOM__" ? normalizeSuperstructureBrand(brandCustom) : normalizeSuperstructureBrand(brandSel);
+      } else if (v.type === "Küçük Boy Süpürge") {
+        const smallBrandEl = document.getElementById("adm_smallBrand");
+        v.superstructureBrand = normalizeSmallSweeperBrand(smallBrandEl ? smallBrandEl.value : "Kademe");
       } else {
         v.superstructureBrand = "";
       }
@@ -1966,136 +2048,119 @@
       downloadCSV(`ISTAC_Firca_Raporu_${todayISO()}.csv`, headers, [...summaryRows, ...rows]);
     }
 
+    function downloadCSV(filename, headers, rows) {
+      const escapeCell = (val) => {
+        const s = val === null || val === undefined ? "" : String(val);
+        return `"${s.replace(/"/g, '""')}"`;
+      };
+      const lines = [];
+      if (Array.isArray(headers) && headers.length > 0) {
+        lines.push(headers.map(escapeCell).join(";"));
+      }
+      if (Array.isArray(rows)) {
+        rows.forEach(row => {
+          if (Array.isArray(row)) lines.push(row.map(escapeCell).join(";"));
+        });
+      }
+      const csvContent = "\uFEFF" + lines.join("\r\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", filename || "rapor.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+
     async function exportBrushReportPDF() {
       const btn = document.getElementById("brushPdfBtn");
-      if (btn) { btn.disabled = true; btn.innerHTML = "<span>⏳ PDF Hazırlanıyor...</span>"; }
+      if (typeof html2pdf === "undefined") {
+        showToast("PDF oluşturma modülü yüklenemedi.", "error");
+        return;
+      }
+      const records = getFilteredBrushReportRecords();
+      const allByType = getAllBrushRecords();
+      const avgAll = calcAverageHoursForGroup(records);
+      const avgSteel = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Çelik Yan Fırça"));
+      const avgCenter = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Orta Fırça"));
+      const avgRavo = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Ravo Fırçası"));
+      const avgPlasticSmall = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
+      const returnTotal = records.filter(r => isBrushWarrantyReturn(r)).length;
+      const returnRatio = records.length > 0 ? Math.round((returnTotal / records.length) * 100) : 0;
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = "<span>⏳ PDF Hazırlanıyor...</span>";
+      }
+
+      const wrapper = document.createElement("div");
+      wrapper.style.cssText = "padding:24px; font-family:Arial,sans-serif; color:#0f172a; background:#ffffff; width:100%;";
+      wrapper.innerHTML = `
+        <div style="border-bottom:3px solid #009634; padding-bottom:10px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-size:18px; font-weight:900; color:#009634;">İSTAÇ — Kent Temizlik Mekanik</div>
+            <div style="font-size:13px; font-weight:700; color:#1D428A;">Fırça Değişim ve İade Raporu (${escapeHtml(state.brushTypeFilter || "Tümü")})</div>
+          </div>
+          <div style="font-size:11px; color:#475569; text-align:right;">Tarih: ${formatDateTR(todayISO())}</div>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:12px; font-size:11px;">
+          <div style="flex:1; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px;"><strong>Toplam:</strong> ${records.length} adet</div>
+          <div style="flex:1; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:8px;"><strong>Ort. Ömür:</strong> ${avgAll} saat</div>
+          <div style="flex:1; background:#fff1f2; border:1px solid #fecdd3; border-radius:6px; padding:8px;"><strong>İade:</strong> ${returnTotal} adet (%${returnRatio})</div>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:14px; font-size:10px;">
+          <div style="flex:1; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:6px;">Çelik Yan Ort.: <strong>${avgSteel} s</strong></div>
+          <div style="flex:1; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:6px;">Orta Fırça Ort.: <strong>${avgCenter} s</strong></div>
+          <div style="flex:1; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:6px;">Ravo Ort.: <strong>${avgRavo} s</strong></div>
+          <div style="flex:1; background:#f0fdfa; border:1px solid #99f6e4; border-radius:6px; padding:6px;">Küçük Süpürge Ort.: <strong>${avgPlasticSmall} s</strong></div>
+        </div>
+        <table style="width:100%; border-collapse:collapse; font-size:9px;">
+          <thead>
+            <tr style="background:#e2e8f0; color:#0f172a;">
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Tarih</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Plaka</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Fırça</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Seri No</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:center;">Saat</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Neden</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:center;">Durum</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${records.map(r => `
+              <tr>
+                <td style="border:1px solid #cbd5e1; padding:4px;">${formatDateTR(r.date)}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px; font-weight:700;">${escapeHtml(r.plate)}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px;">${escapeHtml(r.brushLabel)}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px;">${escapeHtml(r.newSerial || "-")}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px; text-align:center;">${r.meterFaulty ? "Arızalı" : formatBrushHours(r.usedHours, true)}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px;">${escapeHtml(r.reasonDetail || r.changeReason || "Normal Aşınma")}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px; text-align:center; font-weight:700; color:${isBrushWarrantyReturn(r) ? '#be123c' : '#15803d'};">${isBrushWarrantyReturn(r) ? "İADE" : "Normal"}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
 
       try {
-        const records = getFilteredBrushReportRecords();
-        const allForAvg = getAllBrushRecords();
-        const totalChanges = records.length;
-        const avgHours = calcAverageHoursForGroup(records);
-        const avgSteel = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Çelik Yan Fırça"));
-        const avgCenter = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Orta Fırça"));
-        const avgRavo = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Ravo Fırçası"));
-        const avgPlasticSmall = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
-        const returnCount = records.filter(r => isBrushWarrantyReturn(r)).length;
-        const returnRate = totalChanges > 0 ? Math.round((returnCount / totalChanges) * 100) : 0;
-
-        const locHeader = isMainAdminUser() && state.activeLocationFilter === "Tümü" ? "TÜM LOKASYONLAR" : getUserLocation().toUpperCase();
-        const typeTitle = state.brushTypeFilter && state.brushTypeFilter !== "Tümü" ? `${state.brushTypeFilter.toUpperCase()} DEĞİŞİM RAPORU` : "FIRÇA DEĞİŞİM RAPORU";
-
-        const container = document.createElement("div");
-        container.style.width = "1040px";
-        container.style.padding = "18px";
-        container.style.fontFamily = "Arial, sans-serif";
-        container.style.color = "#0f172a";
-        container.style.backgroundColor = "#ffffff";
-        container.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid #009634; padding-bottom:10px; margin-bottom:12px;">
-            <div style="display:flex; align-items:center; gap:12px;">
-              <img src="logo-1.png" alt="İSTAÇ Logo" style="height:40px; width:auto; object-fit:contain;" onerror="this.style.display='none';" />
-              <div>
-                <div style="font-size:18px; font-weight:900; color:#009634;">İSTAÇ — ${escapeHtml(locHeader)}</div>
-                <div style="font-size:13px; font-weight:800; color:#1D428A; margin-top:2px;">${escapeHtml(typeTitle)}</div>
-              </div>
-            </div>
-            <div style="font-size:11px; color:#475569; text-align:right;">Rapor Tarihi: ${formatDateTR(todayISO())}</div>
-          </div>
-
-          <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:8px;">
-            <div style="border:1.5px solid #334155; border-radius:6px; padding:7px; text-align:center; background:#f8fafc;">
-              <div style="font-size:10px; font-weight:700;">Toplam Kayıt:</div>
-              <div style="font-size:16px; font-weight:900;">${totalChanges} Adet</div>
-            </div>
-            <div style="border:1.5px solid #334155; border-radius:6px; padding:7px; text-align:center; background:#f8fafc;">
-              <div style="font-size:10px; font-weight:700;">Ortalama Ömür (Tümü):</div>
-              <div style="font-size:16px; font-weight:900;">${avgHours} saat</div>
-            </div>
-            <div style="border:1.5px solid #b91c1c; border-radius:6px; padding:7px; text-align:center; background:#fef2f2;">
-              <div style="font-size:10px; font-weight:700; color:#991b1b;">İade / Garanti Kapsamı:</div>
-              <div style="font-size:16px; font-weight:900; color:#b91c1c;">${returnCount} Adet</div>
-            </div>
-            <div style="border:1.5px solid #334155; border-radius:6px; padding:7px; text-align:center; background:#f8fafc;">
-              <div style="font-size:10px; font-weight:700;">İade Oranı:</div>
-              <div style="font-size:16px; font-weight:900;">%${returnRate}</div>
-            </div>
-          </div>
-
-          <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:12px;">
-            <div style="border:1.5px solid #1D428A; border-left:5px solid #1D428A; border-radius:6px; padding:6px; text-align:center; background:#eff6ff;">
-              <div style="font-size:10px; font-weight:700; color:#1D428A;">Çelik Yan Fırça Ortalama Ömür:</div>
-              <div style="font-size:15px; font-weight:900;">${avgSteel} saat</div>
-            </div>
-            <div style="border:1.5px solid #009634; border-left:5px solid #009634; border-radius:6px; padding:6px; text-align:center; background:#ecfdf5;">
-              <div style="font-size:10px; font-weight:700; color:#007a29;">Orta Fırça Ortalama Ömür:</div>
-              <div style="font-size:15px; font-weight:900;">${avgCenter} saat</div>
-            </div>
-            <div style="border:1.5px solid #475569; border-left:5px solid #475569; border-radius:6px; padding:6px; text-align:center; background:#f1f5f9;">
-              <div style="font-size:10px; font-weight:700; color:#334155;">Ravo Fırçası Ortalama Ömür:</div>
-              <div style="font-size:15px; font-weight:900;">${avgRavo} saat</div>
-            </div>
-            <div style="border:1.5px solid #0d9488; border-left:5px solid #0d9488; border-radius:6px; padding:6px; text-align:center; background:#f0fdfa;">
-              <div style="font-size:10px; font-weight:700; color:#0f766e;">Küçük Süpürge (Azura/Kademe) Ort.:</div>
-              <div style="font-size:15px; font-weight:900;">${avgPlasticSmall} saat</div>
-            </div>
-          </div>
-
-          <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
-            <thead>
-              <tr style="background:#cbd5e1; page-break-inside:avoid; break-inside:avoid;">
-                <th style="border:1px solid #475569; padding:5px;">Durum</th>
-                <th style="border:1px solid #475569; padding:5px;">Tarih</th>
-                <th style="border:1px solid #475569; padding:5px;">Plaka</th>
-                <th style="border:1px solid #475569; padding:5px;">Fırça Tipi</th>
-                <th style="border:1px solid #475569; padding:5px;">Çıkan Seri</th>
-                <th style="border:1px solid #475569; padding:5px;">Takılan Seri</th>
-                <th style="border:1px solid #475569; padding:5px;">Süre</th>
-                <th style="border:1px solid #475569; padding:5px;">Neden</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${records.map(r => `
-                <tr style="background:${isBrushWarrantyReturn(r) ? '#fee2e2' : '#fff'}; page-break-inside:avoid; break-inside:avoid;">
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center; font-weight:700;">${isBrushWarrantyReturn(r) ? 'İADE' : (r.meterFaulty ? '[ARIZA]' : '-')}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${formatDateTR(r.date)}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center; font-weight:700;">${escapeHtml(r.plate)}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.brushLabel)}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.oldSerial)}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.newSerial)}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${r.meterFaulty ? 'Arızalı' : formatBrushHours(r.usedHours, true)}</td>
-                  <td style="border:1px solid #475569; padding:4.5px; text-align:center;">${escapeHtml(r.reasonDetail || r.changeReason || 'Normal Aşınma')}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        `;
-        document.body.appendChild(container);
         await html2pdf().set({
-          margin: [8, 6, 12, 6],
+          margin: 8,
           filename: `ISTAC_Firca_Raporu_${todayISO()}.pdf`,
           image: { type: "jpeg", quality: 0.98 },
-          pagebreak: { mode: ["css", "legacy"], avoid: "tr" },
-          html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+          html2canvas: { scale: 2, backgroundColor: "#ffffff" },
           jsPDF: { unit: "mm", format: "a4", orientation: "landscape" }
-        }).from(container).toPdf().get("pdf").then(function(pdf) {
-          const totalPages = pdf.internal.getNumberOfPages();
-          for (let i = 1; i <= totalPages; i++) {
-            pdf.setPage(i);
-            pdf.setFontSize(9);
-            pdf.setTextColor(71, 85, 105);
-            const pageW = pdf.internal.pageSize.getWidth();
-            const pageH = pdf.internal.pageSize.getHeight();
-            pdf.text(`Sayfa ${i} / ${totalPages}`, pageW - 26, pageH - 5);
-          }
-        }).save();
-        document.body.removeChild(container);
-        showToast("PDF Rapor indirildi.");
+        }).from(wrapper).save();
+        showToast("PDF raporu indirildi.");
       } catch (err) {
-        console.error("PDF hatası:", err);
+        console.error("PDF oluşturma hatası:", err);
         showToast("PDF oluşturulurken bir hata oluştu.", "error");
       } finally {
-        if (btn) { btn.disabled = false; btn.innerHTML = "<span>📄 PDF Rapor İndir</span>"; }
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = "<span>📄 PDF Rapor İndir</span>";
+        }
       }
     }
 
@@ -2621,6 +2686,44 @@
             </div>
           `}
 
+          ${v.brushes ? `
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="text-xs font-extrabold uppercase text-[#1D428A]">⏱️ Fırça Sayaçları</h4>
+                <span class="text-[10px] text-slate-500 font-semibold">Sonraki fırça değişimleri buradaki güncel saat üzerine sayılır</span>
+              </div>
+              <div class="grid grid-cols-1 ${v.brushes.left || v.brushes.right || v.brushes.center ? 'sm:grid-cols-3' : 'sm:grid-cols-1'} gap-3">
+                ${[
+                  { key: 'left', label: 'Sol Fırça' },
+                  { key: 'center', label: 'Orta Fırça' },
+                  { key: 'right', label: 'Sağ Fırça' },
+                  { key: 'main', label: 'Süpürge Fırçası' }
+                ].filter(item => v.brushes[item.key]).map(item => {
+                  const b = v.brushes[item.key];
+                  const hVal = b.hours !== "" && b.hours !== undefined && b.hours !== null ? Math.round(Number(b.hours)) : 0;
+                  return `
+                    <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-xs font-extrabold text-slate-800">${item.label}</span>
+                        <span class="text-base font-black text-[#007a29]">${hVal} <span class="text-[10px] font-semibold text-slate-500">saat</span></span>
+                      </div>
+                      <div class="text-[10px] text-slate-500">Son Seri No: <strong class="text-slate-700">${escapeHtml(b.serial || '-')}</strong></div>
+                      ${state.currentUser?.role === 'admin' ? `
+                        <div class="pt-2 border-t border-slate-200/80 flex flex-col gap-1.5">
+                          <div class="flex items-center gap-1.5">
+                            <input id="meter_edit_${v.id}_${item.key}" type="text" inputmode="numeric" value="${hVal}" oninput="this.value=this.value.replace(/\\D/g,'');" placeholder="Yeni saat" class="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900" />
+                            <button type="button" onclick="saveEditedBrushMeter('${v.id}','${item.key}','${item.label}')" class="px-2.5 py-1.5 rounded-lg bg-[#1D428A] hover:bg-blue-900 text-white text-[10px] font-bold cursor-pointer shrink-0">Düzenle</button>
+                          </div>
+                          <button type="button" onclick="resetBrushMeter('${v.id}','${item.key}','${item.label}')" class="w-full py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold cursor-pointer">🔄 Sayacı Sıfırla (0 Saat)</button>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+          ` : ''}
+
           <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <h4 class="text-xs font-extrabold uppercase text-[#1D428A]">Fırça Değişim Geçmişi</h4>
             ${(!Array.isArray(v.brushHistory) || v.brushHistory.length === 0) ? `
@@ -2898,6 +3001,99 @@
             </div>
           </div>
 
+          ${(() => {
+            const allRecords = getAllBrushRecords().filter(r => r.type === "replace");
+            const activeLocName = stk.locationName;
+            const scopedRecs = activeLocName === "Tüm Lokasyonlar"
+              ? allRecords
+              : allRecords.filter(r => (r.location || "Ümraniye") === activeLocName);
+
+            const datedRecs = scopedRecs.filter(r => r.date);
+            let spanDays = 30;
+            if (datedRecs.length > 0) {
+              const times = datedRecs.map(r => new Date(r.date + "T00:00:00").getTime()).filter(t => !isNaN(t));
+              if (times.length > 0) {
+                const minT = Math.min(...times);
+                const nowT = new Date().setHours(0, 0, 0, 0);
+                spanDays = Math.max(30, Math.ceil((nowT - minT) / 86400000) + 1);
+              }
+            }
+            const spanMonths = spanDays / 30;
+
+            const calcForecastRow = (label, currentQty, matchFn, qtyMultiplier = 1, accentClass = "text-slate-800") => {
+              const usedCount = scopedRecs.filter(matchFn).reduce((sum, r) => sum + (Number(r.stockQty) || qtyMultiplier), 0);
+              const monthlyAvg = usedCount > 0 ? (usedCount / spanMonths) : 0;
+              const monthsLeft = monthlyAvg > 0 ? (currentQty / monthlyAvg) : null;
+              // 2 aylık hedef stok + %15 güvenlik payı
+              const targetStock = monthlyAvg > 0 ? Math.ceil(monthlyAvg * 2 * 1.15) : 0;
+              const suggestedOrder = monthlyAvg > 0 ? Math.max(0, targetStock - currentQty) : 0;
+
+              let statusHTML = `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">Veri Yok</span>`;
+              if (monthlyAvg > 0) {
+                if (monthsLeft < 1) statusHTML = `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">Acil Sipariş</span>`;
+                else if (monthsLeft < 2) statusHTML = `<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">Sipariş Planla</span>`;
+                else statusHTML = `<span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">Yeterli</span>`;
+              }
+
+              return `
+                <tr class="border-t border-slate-200 hover:bg-slate-50/80 transition">
+                  <td class="px-3 py-2.5 font-bold ${accentClass}">${label}</td>
+                  <td class="px-3 py-2.5 text-center font-extrabold text-slate-900">${currentQty} adet</td>
+                  <td class="px-3 py-2.5 text-center text-slate-700">${usedCount} adet</td>
+                  <td class="px-3 py-2.5 text-center font-bold text-[#1D428A]">${monthlyAvg > 0 ? monthlyAvg.toFixed(1) : '0.0'} / ay</td>
+                  <td class="px-3 py-2.5 text-center font-semibold text-slate-700">${monthsLeft !== null ? `${monthsLeft.toFixed(1)} ay` : '-'}</td>
+                  <td class="px-3 py-2.5 text-center">${statusHTML}</td>
+                  <td class="px-3 py-2.5 text-center font-extrabold ${suggestedOrder > 0 ? 'text-rose-700' : 'text-emerald-700'}">
+                    ${suggestedOrder > 0 ? `+${suggestedOrder} adet` : '0'}
+                  </td>
+                </tr>
+              `;
+            };
+
+            const forecastRows = [
+              calcForecastRow("Çelik Yan Fırça", Number(stk.steelSide) || 0, r => r.stockKey === "steelSide" || (r.vehicleType === "Büyük Süpürge" && (r.brushKey === "left" || r.brushKey === "right")), 1, "text-[#1D428A]"),
+              ...brands.map(b => calcForecastRow(
+                `${escapeHtml(b)} Orta Fırça`,
+                Number(stk.centerByBrand?.[b]) || 0,
+                r => (r.stockKey === "centerBrand" && normalizeSuperstructureBrand(r.brandName) === b) || (r.vehicleType === "Büyük Süpürge" && r.brushKey === "center" && normalizeSuperstructureBrand(r.superstructureBrand) === b),
+                1,
+                "text-[#007a29]"
+              )),
+              calcForecastRow("Ravo Fırçası", Number(stk.ravo) || 0, r => r.stockKey === "ravo" || ((r.vehicleType === "Orta Boy Süpürge" || r.vehicleType === "Küçük Süpürge") && r.brushKey === "main"), 2, "text-slate-700"),
+              calcForecastRow("Küçük Süpürge Fırçası (Plastik)", Number(stk.plasticSmall) || 0, r => r.stockKey === "plasticSmall" || (r.vehicleType === "Küçük Boy Süpürge" && r.brushKey === "main"), 2, "text-teal-800")
+            ];
+
+            return `
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 class="text-sm font-extrabold text-slate-900">📊 Fırça Sarfiyat Ortalaması & Sipariş Planlama</h4>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Gerçekleşen değişim kayıtlarına göre aylık tüketim, tahmini yeterlilik süresi ve 2 aylık hedef stok (+%15 güvenlik payı) için önerilen sipariş miktarı.</p>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">Baz Dönem: ${spanDays} gün</span>
+                </div>
+                <div class="overflow-x-auto rounded-xl border border-slate-200">
+                  <table class="w-full text-xs border-collapse">
+                    <thead class="bg-slate-100 text-slate-700">
+                      <tr>
+                        <th class="px-3 py-2 text-left font-bold">Fırça Türü</th>
+                        <th class="px-3 py-2 text-center font-bold">Mevcut Stok</th>
+                        <th class="px-3 py-2 text-center font-bold">Toplam Sarfiyat</th>
+                        <th class="px-3 py-2 text-center font-bold">Aylık Ort. Sarfiyat</th>
+                        <th class="px-3 py-2 text-center font-bold">Tahmini Yeterlilik</th>
+                        <th class="px-3 py-2 text-center font-bold">Durum</th>
+                        <th class="px-3 py-2 text-center font-bold">Önerilen Sipariş</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${forecastRows.join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `;
+          })()}
+
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <form onsubmit="addBrushStockEntry(event)" class="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3 text-xs shadow-sm">
               <h4 class="font-bold text-[#007a29] text-sm">+ Depoya Stok Girişi</h4>
@@ -2936,6 +3132,54 @@
               <button type="submit" class="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer shadow-sm">− Fire Olarak Düş</button>
             </form>
           </div>
+
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-sm font-extrabold text-slate-900">📋 Son Stok Hareketleri</h4>
+              <span class="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">Son ${Array.isArray(stk.logs) ? stk.logs.length : 0} kayıt</span>
+            </div>
+            ${(!Array.isArray(stk.logs) || stk.logs.length === 0) ? `
+              <p class="text-xs text-slate-500 py-2">Henüz kayıtlı stok hareketi bulunmuyor.</p>
+            ` : `
+              <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <table class="w-full text-xs border-collapse">
+                  <thead class="bg-slate-100 text-slate-700">
+                    <tr>
+                      <th class="px-3 py-2 text-left font-bold">Tarih</th>
+                      <th class="px-3 py-2 text-left font-bold">Lokasyon</th>
+                      <th class="px-3 py-2 text-center font-bold">İşlem</th>
+                      <th class="px-3 py-2 text-left font-bold">Fırça Türü</th>
+                      <th class="px-3 py-2 text-center font-bold">Adet</th>
+                      <th class="px-3 py-2 text-left font-bold">Açıklama</th>
+                      <th class="px-3 py-2 text-left font-bold">Yapan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${stk.logs.map(l => {
+                      const isIn = l.type === "in";
+                      const isDmg = l.type === "damage";
+                      const badgeHTML = isIn
+                        ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">+ Giriş</span>'
+                        : (isDmg
+                          ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">− Fire</span>'
+                          : '<span class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-bold">− Çıkış</span>');
+                      return `
+                        <tr class="border-t border-slate-200 hover:bg-slate-50/80 transition">
+                          <td class="px-3 py-2 text-slate-700 whitespace-nowrap">${formatDateTR(l.date)}</td>
+                          <td class="px-3 py-2 text-slate-700 whitespace-nowrap">${escapeHtml(l.location || stk.locationName)}</td>
+                          <td class="px-3 py-2 text-center whitespace-nowrap">${badgeHTML}</td>
+                          <td class="px-3 py-2 font-bold text-slate-900">${escapeHtml(l.label || '-')}</td>
+                          <td class="px-3 py-2 text-center font-extrabold ${isIn ? 'text-emerald-700' : 'text-rose-700'}">${isIn ? '+' : '-'}${Number(l.qty) || 0}</td>
+                          <td class="px-3 py-2 text-slate-600">${escapeHtml(l.note || '-')}</td>
+                          <td class="px-3 py-2 text-slate-700 whitespace-nowrap">${escapeHtml(l.by || '-')}</td>
+                        </tr>
+                      `;
+                    }).join("")}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
         </main>
       `;
     }
@@ -2948,7 +3192,14 @@
             <button onclick="window.print()" class="px-4 py-2 rounded-xl bg-[#009634] text-xs font-bold text-white cursor-pointer shadow-sm">🖨️ Yazdır</button>
           </div>
           <div id="qr-print-area" class="grid grid-cols-3 gap-3 bg-white border border-slate-200 p-4 rounded-xl text-black shadow-sm">
-            ${getScopedVehicles().map(v => `<div class="border border-dashed border-slate-400 p-3 flex flex-col items-center"><div id="qr-code-box-${v.id}"></div><div class="font-bold mt-2">${escapeHtml(v.plate)}</div></div>`).join("")}
+            ${getScopedVehicles().map(v => `
+              <div class="border border-dashed border-slate-400 p-3 flex flex-col items-center text-center">
+                <div class="text-xs font-bold text-slate-800 mb-1.5">${escapeHtml(v.location || 'Ümraniye')}</div>
+                <div id="qr-code-box-${v.id}"></div>
+                <div class="font-bold mt-2 text-sm">${escapeHtml(v.plate)}</div>
+                ${v.type === "Büyük Süpürge" && v.superstructureBrand ? `<div class="text-[11px] font-semibold text-slate-700 mt-0.5">Üst Yapı: ${escapeHtml(v.superstructureBrand)}</div>` : ''}
+              </div>
+            `).join("")}
           </div>
         </main>
       `;
