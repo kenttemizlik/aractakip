@@ -704,7 +704,7 @@
     function openQrScannerModal() {
       state.activeModal = "qrScanner";
       render();
-      setTimeout(() => {
+      setTimeout(async () => {
         const readerEl = document.getElementById("qr-reader");
         const statusEl = document.getElementById("qr-camera-status");
         if (!readerEl || typeof Html5Qrcode === "undefined") {
@@ -712,32 +712,54 @@
           return;
         }
         try {
+          if (html5QrInstance) {
+            try { await html5QrInstance.stop(); html5QrInstance.clear(); } catch (e) {}
+            html5QrInstance = null;
+          }
           html5QrInstance = new Html5Qrcode("qr-reader");
-          html5QrInstance.start(
-            { facingMode: "environment" },
-            { fps: 10, qrbox: { width: 220, height: 220 } },
-            (decodedText) => {
-              const plate = extractPlateFromQrText(decodedText);
-              closeQrScannerModal();
-              state.pendingQrPlate = plate;
-              resolvePendingQrNavigation(true);
-            },
-            () => {}
-          ).catch(() => {
-            if (statusEl) statusEl.textContent = "Kamera izni verilmedi veya cihaz kamerası bulunamadı.";
-          });
+          const onScanSuccess = (decodedText) => {
+            const plate = extractPlateFromQrText(decodedText);
+            const inst = html5QrInstance;
+            html5QrInstance = null;
+            if (inst) {
+              inst.stop().then(() => {
+                try { inst.clear(); } catch (e) {}
+              }).catch(() => {});
+            }
+            state.activeModal = null;
+            state.pendingQrPlate = plate;
+            resolvePendingQrNavigation(true);
+          };
+          const config = { fps: 10, qrbox: { width: 220, height: 220 }, aspectRatio: 1.0 };
+
+          try {
+            await html5QrInstance.start({ facingMode: "environment" }, config, onScanSuccess, () => {});
+            if (statusEl) statusEl.textContent = "Kamerayı QR koda tutun.";
+          } catch (envErr) {
+            const cams = await Html5Qrcode.getCameras();
+            if (cams && cams.length > 0) {
+              const backCam = cams.find(c => /back|rear|arka/i.test(c.label || "")) || cams[cams.length - 1];
+              await html5QrInstance.start(backCam.id, config, onScanSuccess, () => {});
+              if (statusEl) statusEl.textContent = "Kamerayı QR koda tutun.";
+            } else {
+              if (statusEl) statusEl.textContent = "Cihazda kullanılabilir kamera bulunamadı.";
+            }
+          }
         } catch (err) {
-          if (statusEl) statusEl.textContent = "Kamera başlatılamadı.";
+          if (statusEl) statusEl.textContent = "Kamera başlatılamadı. Lütfen tarayıcı kamera iznini ve HTTPS bağlantısını kontrol edin.";
         }
-      }, 150);
+      }, 200);
     }
 
     function closeQrScannerModal() {
-      if (html5QrInstance) {
+      const inst = html5QrInstance;
+      html5QrInstance = null;
+      if (inst) {
         try {
-          html5QrInstance.stop().then(() => html5QrInstance.clear()).catch(() => {});
+          inst.stop().then(() => {
+            try { inst.clear(); } catch (e) {}
+          }).catch(() => {});
         } catch (e) {}
-        html5QrInstance = null;
       }
       state.activeModal = null;
       render();
@@ -2107,9 +2129,13 @@
       wrapper.style.cssText = "padding:24px; font-family:Arial,sans-serif; color:#0f172a; background:#ffffff; width:100%;";
       wrapper.innerHTML = `
         <div style="border-bottom:3px solid #009634; padding-bottom:10px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center;">
-          <div>
-            <div style="font-size:18px; font-weight:900; color:#009634;">İSTAÇ — Kent Temizlik Mekanik</div>
-            <div style="font-size:13px; font-weight:700; color:#1D428A;">Fırça Değişim ve İade Raporu (${escapeHtml(state.brushTypeFilter || "Tümü")})</div>
+          <div style="display:flex; align-items:center; gap:12px;">
+            <img src="logo-1.png" alt="İSTAÇ" style="height:40px; width:auto; object-fit:contain;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-block';" />
+            <span style="display:none; font-size:20px; font-weight:900; color:#009634;">İSTAÇ</span>
+            <div>
+              <div style="font-size:18px; font-weight:900; color:#009634;">İSTAÇ — Kent Temizlik Mekanik</div>
+              <div style="font-size:13px; font-weight:700; color:#1D428A;">Fırça Değişim ve İade Raporu (${escapeHtml(state.brushTypeFilter || "Tümü")})</div>
+            </div>
           </div>
           <div style="font-size:11px; color:#475569; text-align:right;">Tarih: ${formatDateTR(todayISO())}</div>
         </div>
