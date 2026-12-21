@@ -12,19 +12,30 @@
   <title>İSTAÇ | Kent Temizlik Mekanik — Araç & Fırça Takip Yönetim Sistemi</title>
   <script>
     window.onunhandledrejection = function(e) {
-      if (e && typeof e.preventDefault === "function") e.preventDefault();
-      if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      if (e) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      }
       return true;
     };
     window.addEventListener("unhandledrejection", function(e) {
-      if (e && typeof e.preventDefault === "function") e.preventDefault();
-      if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      if (e) {
+        if (typeof e.preventDefault === "function") e.preventDefault();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+      }
+      return false;
     }, true);
     window.addEventListener("error", function(e) {
       if (e && e.target && (e.target.tagName === "SCRIPT" || e.target.tagName === "LINK")) {
         if (typeof e.preventDefault === "function") e.preventDefault();
       }
     }, true);
+    if (typeof Promise !== "undefined" && !window.__promiseGuardInstalled) {
+      window.__promiseGuardInstalled = true;
+      window.addEventListener("unhandledrejection", function(event) {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+      }, false);
+    }
   </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -134,6 +145,97 @@
         break-after: auto;
       }
     }
+
+    /* Koyu Tema (Dark Mode) Destek Stilleri */
+    html.dark body {
+      background-color: #0b1120 !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-white,
+    html.dark .bg-white\/95 {
+      background-color: #151e32 !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-slate-50,
+    html.dark .bg-slate-50\/80,
+    html.dark .bg-slate-100 {
+      background-color: #1e293b !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-emerald-50,
+    html.dark .bg-emerald-50\/70,
+    html.dark .bg-emerald-50\/80,
+    html.dark .hover\:bg-emerald-50:hover {
+      background-color: #0d281f !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-blue-50,
+    html.dark .bg-blue-50\/70,
+    html.dark .bg-blue-50\/80,
+    html.dark .hover\:bg-blue-50:hover {
+      background-color: #13223e !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-teal-50,
+    html.dark .bg-teal-50\/80,
+    html.dark .hover\:bg-teal-50:hover {
+      background-color: #0d2929 !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-sky-50,
+    html.dark .bg-sky-50\/80,
+    html.dark .hover\:bg-sky-50:hover {
+      background-color: #0e2638 !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-amber-50,
+    html.dark .bg-amber-50\/80,
+    html.dark .hover\:bg-amber-50:hover {
+      background-color: #2e200a !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-purple-50,
+    html.dark .bg-purple-50\/70,
+    html.dark .bg-indigo-50,
+    html.dark .bg-indigo-50\/70 {
+      background-color: #1e1c38 !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-rose-50,
+    html.dark .hover\:bg-rose-50:hover {
+      background-color: #33131b !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .bg-white\/90 {
+      background-color: #1e293b !important;
+      color: #f1f5f9 !important;
+    }
+    html.dark .border-slate-200,
+    html.dark .border-slate-300 {
+      border-color: #334155 !important;
+    }
+    html.dark .text-slate-900,
+    html.dark .text-slate-800 {
+      color: #f1f5f9 !important;
+    }
+    html.dark .text-slate-700,
+    html.dark .text-slate-600 {
+      color: #cbd5e1 !important;
+    }
+    html.dark .text-slate-500 {
+      color: #94a3b8 !important;
+    }
+    html.dark input,
+    html.dark select,
+    html.dark textarea {
+      background-color: #0f172a !important;
+      color: #f1f5f9 !important;
+      border-color: #334155 !important;
+    }
+    html.dark header {
+      background-color: rgba(21, 30, 50, 0.95) !important;
+      border-color: #334155 !important;
+    }
   </style>
 </head>
 <body class="bg-[#e9efec] text-slate-900 min-h-screen selection:bg-[#009634] selection:text-white">
@@ -200,10 +302,26 @@
 
     const CATEGORY_ORDER = {
       "Büyük Süpürge": 1,
+      "Orta Boy Süpürge": 2,
       "Küçük Süpürge": 2,
-      "Yıkama Aracı": 3,
-      "Kurtarıcı Aracı": 4
+      "Küçük Boy Süpürge": 3,
+      "Yıkama Aracı": 4,
+      "Kurtarıcı Aracı": 5
     };
+
+    const SMALL_SWEEPER_BRANDS = ["Kademe", "Azura"];
+
+    function normalizeVehicleType(rawType) {
+      const t = String(rawType || "").trim();
+      if (t === "Küçük Süpürge") return "Orta Boy Süpürge";
+      return t || "Büyük Süpürge";
+    }
+
+    function normalizeSmallSweeperBrand(raw) {
+      const s = String(raw || "").trim().toLocaleLowerCase("tr-TR");
+      if (s.includes("azura")) return "Azura";
+      return "Kademe";
+    }
 
     const DEFAULT_CENTER_BRANDS = ["Bucher", "Erdemli", "Kademe"];
 
@@ -223,6 +341,7 @@
         steelSide: 0,
         centerByBrand: { Bucher: 0, Erdemli: 0, Kademe: 0 },
         ravo: 0,
+        plasticSmall: 0,
         logs: []
       };
     }
@@ -244,6 +363,7 @@
         steelSide: Number(raw.steelSide) || 0,
         centerByBrand: mergedBrands,
         ravo: Number(raw.ravo) || 0,
+        plasticSmall: Number(raw.plasticSmall) || 0,
         logs: Array.isArray(raw.logs) ? raw.logs : []
       };
     }
@@ -344,6 +464,8 @@
       pendingQrPlate: initialQrPlate,
       search: "",
       filterType: "Tümü",
+      smallSweeperSubFilter: "Tümü",
+      theme: localStorage.getItem("aractakip_theme") || "light",
       view: "list",
       selectedVehicleId: null,
       activeModal: null,
@@ -379,20 +501,37 @@
 
     function getUserLocation() {
       if (!state.currentUser) return "Ümraniye";
-      if (isMainAdminUser()) return state.activeLocationFilter === "Tümü" ? "Ümraniye" : state.activeLocationFilter;
-      return state.currentUser.location || "Ümraniye";
+      if (isMainAdminUser()) {
+        return state.activeLocationFilter !== "Tümü" ? state.activeLocationFilter : "Ümraniye";
+      }
+      return LOCATIONS.includes(state.currentUser.location) ? state.currentUser.location : "Ümraniye";
     }
 
     function getScopedVehicles() {
-      if (!state.currentUser) return [];
       if (isMainAdminUser()) {
         if (state.activeLocationFilter === "Tümü") return state.vehicles;
         return state.vehicles.filter(v => (v.location || "Ümraniye") === state.activeLocationFilter);
       }
-      const userLoc = state.currentUser.location || "Ümraniye";
+      const userLoc = getUserLocation();
       return state.vehicles.filter(v => (v.location || "Ümraniye") === userLoc);
     }
 
+    function applyTheme() {
+      if (state.theme === "dark") {
+        document.documentElement.classList.add("dark");
+      } else {
+        document.documentElement.classList.remove("dark");
+      }
+    }
+
+    function toggleTheme() {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      localStorage.setItem("aractakip_theme", state.theme);
+      applyTheme();
+      render();
+    }
+
+    applyTheme();
     function getActiveStockObject() {
       if (isMainAdminUser() && state.activeLocationFilter === "Tümü") {
         const allBrands = getAllCenterBrands();
@@ -400,12 +539,14 @@
         allBrands.forEach(b => { combinedBrands[b] = 0; });
         let totalSteel = 0;
         let totalRavo = 0;
+        let totalPlasticSmall = 0;
         let combinedLogs = [];
 
         LOCATIONS.forEach(loc => {
           const s = normalizeLocationStock(state.locationStocks[loc]);
           totalSteel += s.steelSide;
           totalRavo += s.ravo;
+          totalPlasticSmall += s.plasticSmall;
           Object.keys(s.centerByBrand).forEach(b => {
             combinedBrands[b] = (combinedBrands[b] || 0) + (Number(s.centerByBrand[b]) || 0);
           });
@@ -418,6 +559,7 @@
           steelSide: totalSteel,
           centerByBrand: combinedBrands,
           ravo: totalRavo,
+          plasticSmall: totalPlasticSmall,
           logs: combinedLogs
         };
       }
@@ -437,12 +579,12 @@
     function normalizeVehicle(v) {
       const brandModel = v.brandModel || v.model || v.vehicleModel || v.brand || "-";
       const ownership = v.ownership || "Özmal";
-      const type = v.type || "Büyük Süpürge";
+      const type = normalizeVehicleType(v.type || "Büyük Süpürge");
       const location = LOCATIONS.includes(v.location) ? v.location : "Ümraniye";
       const meterFaulty = Boolean(v.meterFaulty);
       const superstructureBrand = type === "Büyük Süpürge"
         ? normalizeSuperstructureBrand(v.superstructureBrand)
-        : "";
+        : (type === "Küçük Boy Süpürge" ? normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel) : "");
       let brushes = v.brushes || null;
 
       if (brushes && typeof brushes === "object") {
@@ -746,11 +888,16 @@
     function initCloudSync() {
       if (!db) return;
       try {
+        const safeSet = (path, data) => {
+          try {
+            const p = db.ref(path).set(data);
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch (e) {}
+        };
+
         db.ref(".info/connected").on("value", (snap) => {
-          if (snap.val() === true) {
-            cloudConnected = true;
-            if (!isUserTyping) render();
-          }
+          cloudConnected = snap.val() === true;
+          if (!isUserTyping) render();
         }, () => {});
 
         db.ref("vehicles").on("value", (snapshot) => {
@@ -763,7 +910,7 @@
               return;
             }
             state.vehicles = normalized;
-            localStorage.setItem("aractakip_vehicles", JSON.stringify(state.vehicles));
+            try { localStorage.setItem("aractakip_vehicles", JSON.stringify(state.vehicles)); } catch (e) {}
             if (state.currentUser && state.pendingQrPlate) {
               resolvePendingQrNavigation(true);
               return;
@@ -771,7 +918,7 @@
             render();
             if (state.view === "qrPrint") setTimeout(renderAllQrCodesOnSheet, 80);
           } else if (val === null) {
-            db.ref("vehicles").set(state.vehicles).catch(() => {});
+            safeSet("vehicles", state.vehicles);
           }
         }, () => {});
 
@@ -788,10 +935,10 @@
               return;
             }
             state.users = normalizedUsers;
-            localStorage.setItem("aractakip_users", JSON.stringify(state.users));
+            try { localStorage.setItem("aractakip_users", JSON.stringify(state.users)); } catch (e) {}
             render();
           } else if (val === null) {
-            db.ref("users").set(state.users).catch(() => {});
+            safeSet("users", state.users);
           }
         }, () => {});
 
@@ -802,10 +949,10 @@
             LOCATIONS.forEach(loc => {
               state.locationStocks[loc] = normalizeLocationStock(val[loc]);
             });
-            localStorage.setItem("aractakip_location_stocks", JSON.stringify(state.locationStocks));
+            try { localStorage.setItem("aractakip_location_stocks", JSON.stringify(state.locationStocks)); } catch (e) {}
             if (!isUserTyping) render();
           } else if (val === null) {
-            db.ref("locationStocks").set(state.locationStocks).catch(() => {});
+            safeSet("locationStocks", state.locationStocks);
           }
         }, () => {});
 
@@ -813,7 +960,7 @@
           const val = snapshot.val();
           if (typeof val === "number" && val > 0) {
             state.minBrushHours = val;
-            localStorage.setItem("aractakip_min_brush_hours", String(val));
+            try { localStorage.setItem("aractakip_min_brush_hours", String(val)); } catch (e) {}
             if (!isUserTyping) render();
           }
         }, () => {});
@@ -822,7 +969,7 @@
           const val = snapshot.val();
           if (typeof val === "number" && val > 0) {
             state.minCenterBrushHours = val;
-            localStorage.setItem("aractakip_min_center_brush_hours", String(val));
+            try { localStorage.setItem("aractakip_min_center_brush_hours", String(val)); } catch (e) {}
             if (!isUserTyping) render();
           }
         }, () => {});
@@ -859,7 +1006,10 @@
     function saveVehicles() {
       try {
         localStorage.setItem("aractakip_vehicles", JSON.stringify(state.vehicles));
-        if (db) db.ref("vehicles").set(state.vehicles).catch(() => {});
+        if (db) {
+          const p = db.ref("vehicles").set(state.vehicles);
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
       } catch (e) {
         console.warn("Araç kaydetme hatası:", e);
       }
@@ -868,7 +1018,10 @@
     function saveUsers() {
       try {
         localStorage.setItem("aractakip_users", JSON.stringify(state.users));
-        if (db) db.ref("users").set(state.users).catch(() => {});
+        if (db) {
+          const p = db.ref("users").set(state.users);
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
       } catch (e) {
         console.warn("Kullanıcı kaydetme hatası:", e);
       }
@@ -877,7 +1030,10 @@
     function saveLocationStocks() {
       try {
         localStorage.setItem("aractakip_location_stocks", JSON.stringify(state.locationStocks));
-        if (db) db.ref("locationStocks").set(state.locationStocks).catch(() => {});
+        if (db) {
+          const p = db.ref("locationStocks").set(state.locationStocks);
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
       } catch (e) {
         console.warn("Stok kaydetme hatası:", e);
       }
@@ -1354,7 +1510,8 @@
         if (brushKey === "left" || brushKey === "right") return { key: "steelSide", label: "Çelik Yan Fırça", qty: 1 };
         if (brushKey === "center") return { key: "centerBrand", brandName, label: `${brandName} Orta Fırça`, qty: 1 };
       }
-      if (vType === "Küçük Süpürge" && brushKey === "main") return { key: "ravo", label: "Ravo Fırçası", qty: 2 };
+      if ((vType === "Orta Boy Süpürge" || vType === "Küçük Süpürge") && brushKey === "main") return { key: "ravo", label: "Ravo Fırçası", qty: 2 };
+      if (vType === "Küçük Boy Süpürge" && brushKey === "main") return { key: "plasticSmall", label: "Küçük Süpürge Fırçası (Plastik)", qty: 2 };
       return null;
     }
 
@@ -1374,6 +1531,7 @@
         return { stockKey: "centerBrand", brandName, label: `${brandName} Orta Fırça` };
       }
       if (rawSelection === "ravo") return { stockKey: "ravo", brandName: null, label: "Ravo Fırçası" };
+      if (rawSelection === "plasticSmall") return { stockKey: "plasticSmall", brandName: null, label: "Küçük Süpürge Fırçası (Plastik)" };
       return { stockKey: "steelSide", brandName: null, label: "Çelik Yan Fırça" };
     }
 
@@ -1381,11 +1539,13 @@
       e.preventDefault();
       if (state.currentUser?.role !== "admin") return;
       const targetLoc = resolveTargetStockLocation("stk_loc");
-      const rawType = document.getElementById("stk_type").value;
-      let parsed = parseStockSelection(rawType);
+      const parsed = parseStockSelection(document.getElementById("stk_type").value);
       const qty = Number(document.getElementById("stk_qty").value);
       const note = document.getElementById("stk_note").value.trim();
-      if (!qty || qty < 1) return;
+      if (!qty || qty < 1) {
+        showToast("Geçerli bir adet girin.", "error");
+        return;
+      }
 
       const locStk = normalizeLocationStock(state.locationStocks[targetLoc]);
       if (parsed.stockKey === "centerBrand" && parsed.brandName) {
@@ -1393,15 +1553,24 @@
       } else {
         locStk[parsed.stockKey] = (Number(locStk[parsed.stockKey]) || 0) + qty;
       }
+
       locStk.logs.unshift({
-        id: "sl_" + Date.now(), type: "in", location: targetLoc,
-        stockKey: parsed.stockKey, brandName: parsed.brandName, label: parsed.label,
-        qty, date: todayISO(), note: note || "Depo stok girişi", by: state.currentUser.fullName
+        id: "sl_" + Date.now(),
+        type: "in",
+        location: targetLoc,
+        stockKey: parsed.stockKey,
+        brandName: parsed.brandName,
+        label: parsed.label,
+        qty,
+        date: todayISO(),
+        note: note || "Depo Stok Girişi",
+        by: state.currentUser.fullName
       });
+      if (locStk.logs.length > 60) locStk.logs = locStk.logs.slice(0, 60);
       state.locationStocks[targetLoc] = locStk;
       saveLocationStocks();
       render();
-      showToast(`${targetLoc} deposuna +${qty} adet ${parsed.label} eklendi.`);
+      showToast(`${qty} adet ${parsed.label} stoka eklendi.`);
     }
 
     function removeDamagedBrushStock(e) {
@@ -1449,7 +1618,6 @@
         onConfirm: () => {
           v.brushHistory.splice(idx, 1);
 
-          // Silinen kayıt bir fırça değişimiyse, hem fırça sayaç verisini geri al hem de stoka iade et
           if (entry && entry.type === "replace") {
             if (v.brushes && entry.brushKey && v.brushes[entry.brushKey]) {
               const bKey = entry.brushKey;
@@ -1475,10 +1643,12 @@
               ? {
                   key: entry.stockKey,
                   brandName: entry.brandName || null,
-                  qty: Number(entry.stockQty) || (entry.stockKey === "ravo" ? 2 : 1),
+                  qty: Number(entry.stockQty) || ((entry.stockKey === "ravo" || entry.stockKey === "plasticSmall") ? 2 : 1),
                   label: entry.stockKey === "centerBrand" && entry.brandName
                     ? `${normalizeSuperstructureBrand(entry.brandName)} Orta Fırça`
-                    : (entry.stockKey === "ravo" ? "Ravo Fırçası" : "Çelik Yan Fırça")
+                    : (entry.stockKey === "ravo"
+                      ? "Ravo Fırçası"
+                      : (entry.stockKey === "plasticSmall" ? "Küçük Süpürge Fırçası (Plastik)" : "Çelik Yan Fırça"))
                 }
               : getStockCategoryForBrush(v, entry.brushKey);
 
@@ -1567,7 +1737,7 @@
       e.preventDefault();
       const plate = document.getElementById("new_plate").value.trim().toUpperCase();
       const targetLoc = isMainAdminUser() ? (document.getElementById("new_location")?.value || "Ümraniye") : getUserLocation();
-      const type = document.getElementById("new_type").value;
+      const type = normalizeVehicleType(document.getElementById("new_type").value);
       const brandModel = document.getElementById("new_brandModel").value.trim();
       if (!plate || !brandModel) return;
 
@@ -1587,6 +1757,8 @@
             saveLocationStocks();
           }
         }
+      } else if (type === "Küçük Boy Süpürge") {
+        superstructureBrand = normalizeSmallSweeperBrand(document.getElementById("new_smallBrand")?.value || "Kademe");
       }
 
       state.vehicles.push({
@@ -1603,7 +1775,9 @@
         insuranceEndDate: "",
         capacity: "",
         meterFaulty: false,
-        brushes: type === "Büyük Süpürge" ? { left: { date: "", hours: "", serial: "" }, right: { date: "", hours: "", serial: "" }, center: { date: "", hours: "", serial: "" } } : (type === "Küçük Süpürge" ? { main: { date: "", hours: "", serial: "" } } : null),
+        brushes: type === "Büyük Süpürge"
+          ? { left: { date: "", hours: "", serial: "" }, right: { date: "", hours: "", serial: "" }, center: { date: "", hours: "", serial: "" } }
+          : ((type === "Orta Boy Süpürge" || type === "Küçük Boy Süpürge") ? { main: { date: "", hours: "", serial: "" } } : null),
         brushLogs: [],
         brushHistory: []
       });
@@ -1625,69 +1799,73 @@
         desc: `${v.plate} plakalı aracı ve tüm geçmiş kayıtlarını filodan silmek istediğinize emin misiniz? Bu işlem geri alınamaz.`,
         confirmLabel: "Evet, Aracı Sil",
         onConfirm: () => {
-          const removedBrand = v.type === "Büyük Süpürge" && v.superstructureBrand
-            ? normalizeSuperstructureBrand(v.superstructureBrand)
-            : "";
-
           state.vehicles = state.vehicles.filter(x => x.id !== vehicleId);
           saveVehicles();
-
-          if (removedBrand && !DEFAULT_CENTER_BRANDS.includes(removedBrand)) {
-            const stillExists = state.vehicles.some(
-              x => x.type === "Büyük Süpürge" && normalizeSuperstructureBrand(x.superstructureBrand) === removedBrand
-            );
-            if (!stillExists) {
-              let stockChanged = false;
-              LOCATIONS.forEach(loc => {
-                const stk = state.locationStocks[loc];
-                if (stk && stk.centerByBrand && Object.prototype.hasOwnProperty.call(stk.centerByBrand, removedBrand)) {
-                  delete stk.centerByBrand[removedBrand];
-                  stockChanged = true;
-                }
-              });
-              if (stockChanged) saveLocationStocks();
-            }
+          if (state.selectedVehicleId === vehicleId) {
+            state.selectedVehicleId = null;
+            state.view = "list";
           }
-
-          state.selectedVehicleId = null;
-          state.editModeAdmin = false;
-          state.view = "list";
-          showToast(`${v.plate} aracı filodan silindi.`);
+          render();
+          showToast(`${v.plate} aracı silindi.`);
         }
       };
       render();
     }
 
-    function resetAllFleetData() {
-      if (!isMainAdminUser()) return;
-      state.confirmDialog = {
-        title: "Tüm Filo Operasyon Verilerini Sıfırla",
-        desc: "Tüm lokasyonlardaki fırça sayaçları, geçmişler ve stoklar sıfırlanacaktır.",
-        onConfirm: () => {
-          state.vehicles = state.vehicles.map(v => ({ ...v, brushLogs: [], brushHistory: [] }));
-          LOCATIONS.forEach(loc => { state.locationStocks[loc] = createEmptyLocationStock(); });
-          saveVehicles();
-          saveLocationStocks();
-          showToast("Tüm filo verileri sıfırlandı.");
-        }
-      };
+    function changeUserPassword(userId) {
+      const target = state.users.find(u => u.id === userId);
+      if (!target) return;
+      const isKadir = state.currentUser?.username === "kadir5216";
+      const isSelf = state.currentUser?.id === target.id || state.currentUser?.username === target.username;
+      if (!isKadir && !isSelf) {
+        showToast("Yalnızca kendi hesabınızın şifresini değiştirebilirsiniz.", "error");
+        return;
+      }
+      const inputEl = document.getElementById(`pw_input_${userId}`);
+      const newPass = String(inputEl?.value || "").trim();
+      if (!newPass) {
+        showToast("Yeni şifre boş olamaz.", "error");
+        return;
+      }
+      target.password = newPass;
+      if (isSelf) {
+        state.currentUser.password = newPass;
+        try {
+          localStorage.setItem("aractakip_persistent_user", JSON.stringify(state.currentUser));
+          sessionStorage.setItem("aractakip_session", JSON.stringify(state.currentUser));
+        } catch (err) {}
+      }
+      saveUsers();
+      render();
+      showToast(`${target.fullName} kullanıcısının şifresi güncellendi.`);
+    }
+
+    function openChangeOwnPasswordModal() {
+      state.activeModal = "changeOwnPassword";
       render();
     }
 
-    function downloadCSV(filename, headers, rows) {
-      const csvContent = "\uFEFF" + [headers, ...rows]
-        .map(row => row.map(c => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";"))
-        .join("\n");
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast(`${filename} indirildi.`);
+    function submitOwnPasswordChange(e) {
+      e.preventDefault();
+      if (!state.currentUser) return;
+      const newPass = String(document.getElementById("own_new_pass")?.value || "").trim();
+      const confirmPass = String(document.getElementById("own_new_pass_confirm")?.value || "").trim();
+      if (!newPass || newPass !== confirmPass) {
+        showToast("Şifreler boş olamaz ve birbiriyle eşleşmelidir.", "error");
+        return;
+      }
+      const target = state.users.find(u => u.id === state.currentUser.id || u.username === state.currentUser.username);
+      if (!target) return;
+      target.password = newPass;
+      state.currentUser.password = newPass;
+      try {
+        localStorage.setItem("aractakip_persistent_user", JSON.stringify(state.currentUser));
+        sessionStorage.setItem("aractakip_session", JSON.stringify(state.currentUser));
+      } catch (err) {}
+      saveUsers();
+      state.activeModal = null;
+      render();
+      showToast("Şifreniz başarıyla güncellendi.");
     }
 
     function getAllBrushRecords() {
@@ -1698,6 +1876,7 @@
             if (entry.type === "replace") {
               all.push({
                 ...entry,
+                vehicleId: v.id,
                 location: v.location || "Ümraniye",
                 plate: v.plate,
                 vehicleType: v.type,
@@ -1711,7 +1890,10 @@
     }
 
     function getBrushCategoryGroup(r) {
-      if (r.vehicleType === "Küçük Süpürge" || r.brushKey === "main" || r.brushKey === "ravo" || String(r.brushLabel || "").toLocaleLowerCase("tr-TR").includes("ravo")) {
+      if (r.vehicleType === "Küçük Boy Süpürge" || r.stockKey === "plasticSmall" || String(r.brushLabel || "").toLocaleLowerCase("tr-TR").includes("plastik")) {
+        return "Küçük Süpürge Fırçası (Plastik)";
+      }
+      if (r.vehicleType === "Orta Boy Süpürge" || r.vehicleType === "Küçük Süpürge" || r.brushKey === "main" || r.brushKey === "ravo" || String(r.brushLabel || "").toLocaleLowerCase("tr-TR").includes("ravo")) {
         return "Ravo Fırçası";
       }
       if (r.brushKey === "center" || String(r.brushLabel || "").toLocaleLowerCase("tr-TR").includes("orta")) {
@@ -1759,9 +1941,10 @@
       const avgSteel = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Çelik Yan Fırça"));
       const avgCenter = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Orta Fırça"));
       const avgRavo = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Ravo Fırçası"));
+      const avgPlasticSmall = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
 
       const summaryRows = [
-        ["RAPOR TÜRÜ", state.brushTypeFilter || "Tümü", "Çelik Yan Fırça Ort. (saat)", avgSteel, "Orta Fırça Ort. (saat)", avgCenter, "Ravo Fırçası Ort. (saat)", avgRavo],
+        ["RAPOR TÜRÜ", state.brushTypeFilter || "Tümü", "Çelik Yan Fırça Ort. (saat)", avgSteel, "Orta Fırça Ort. (saat)", avgCenter, "Ravo Fırçası Ort. (saat)", avgRavo, "Küçük Süpürge (Azura/Kademe) Ort. (saat)", avgPlasticSmall],
         []
       ];
       const headers = ["Lokasyon", "Tarih", "Plaka", "Araç Tipi", "Fırça Grubu", "Fırça", "Çıkan Seri No", "Takılan Seri No", "Çalışma Saati", "Değişim Nedeni", "Açıklama", "Durum", "İşlemi Yapan"];
@@ -1795,6 +1978,7 @@
         const avgSteel = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Çelik Yan Fırça"));
         const avgCenter = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Orta Fırça"));
         const avgRavo = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Ravo Fırçası"));
+        const avgPlasticSmall = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
         const returnCount = records.filter(r => isBrushWarrantyReturn(r)).length;
         const returnRate = totalChanges > 0 ? Math.round((returnCount / totalChanges) * 100) : 0;
 
@@ -1803,23 +1987,20 @@
 
         const container = document.createElement("div");
         container.style.width = "1040px";
-        container.style.padding = "18px 24px 28px 24px";
-        container.style.background = "#ffffff";
+        container.style.padding = "18px";
+        container.style.fontFamily = "Arial, sans-serif";
         container.style.color = "#0f172a";
+        container.style.backgroundColor = "#ffffff";
         container.innerHTML = `
-          <div style="display:flex; align-items:center; justify-content:space-between; border-bottom:3px solid #009634; padding-bottom:10px; margin-bottom:12px;">
-            <div style="display:flex; align-items:center; gap:14px;">
-              <img src="logo-1.png" alt="İSTAÇ" style="height:40px; width:auto; object-fit:contain;" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-block';" />
-              <span style="display:none; font-size:20px; font-weight:900; color:#009634; letter-spacing:0.04em;">İSTAÇ</span>
-              <div style="border-left:2px solid #009634; padding-left:14px;">
-                <div style="font-size:15px; font-weight:900; color:#0f172a;">İSTAÇ İSTANBUL ÇEVRE YÖNETİMİ SAN. TİC. AŞ</div>
-                <div style="font-size:13px; font-weight:800; color:#1D428A; margin-top:2px;">${escapeHtml(locHeader)} — ${escapeHtml(typeTitle)}</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid #009634; padding-bottom:10px; margin-bottom:12px;">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <img src="logo-1.png" alt="İSTAÇ Logo" style="height:40px; width:auto; object-fit:contain;" onerror="this.style.display='none';" />
+              <div>
+                <div style="font-size:18px; font-weight:900; color:#009634;">İSTAÇ — ${escapeHtml(locHeader)}</div>
+                <div style="font-size:13px; font-weight:800; color:#1D428A; margin-top:2px;">${escapeHtml(typeTitle)}</div>
               </div>
             </div>
-            <div style="font-size:11px; color:#334155; text-align:right;">
-              <div><strong>Rapor Tarihi:</strong> ${formatDateTR(todayISO())}</div>
-              <div><strong>Filtre:</strong> ${escapeHtml(state.brushTypeFilter || 'Tümü')}</div>
-            </div>
+            <div style="font-size:11px; color:#475569; text-align:right;">Rapor Tarihi: ${formatDateTR(todayISO())}</div>
           </div>
 
           <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:8px;">
@@ -1841,7 +2022,7 @@
             </div>
           </div>
 
-          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px;">
+          <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; margin-bottom:12px;">
             <div style="border:1.5px solid #1D428A; border-left:5px solid #1D428A; border-radius:6px; padding:6px; text-align:center; background:#eff6ff;">
               <div style="font-size:10px; font-weight:700; color:#1D428A;">Çelik Yan Fırça Ortalama Ömür:</div>
               <div style="font-size:15px; font-weight:900;">${avgSteel} saat</div>
@@ -1853,6 +2034,10 @@
             <div style="border:1.5px solid #475569; border-left:5px solid #475569; border-radius:6px; padding:6px; text-align:center; background:#f1f5f9;">
               <div style="font-size:10px; font-weight:700; color:#334155;">Ravo Fırçası Ortalama Ömür:</div>
               <div style="font-size:15px; font-weight:900;">${avgRavo} saat</div>
+            </div>
+            <div style="border:1.5px solid #0d9488; border-left:5px solid #0d9488; border-radius:6px; padding:6px; text-align:center; background:#f0fdfa;">
+              <div style="font-size:10px; font-weight:700; color:#0f766e;">Küçük Süpürge (Azura/Kademe) Ort.:</div>
+              <div style="font-size:15px; font-weight:900;">${avgPlasticSmall} saat</div>
             </div>
           </div>
 
@@ -1960,7 +2145,7 @@
       const userLoc = getUserLocation();
       const scopedVehicles = getScopedVehicles();
       const activeStock = getActiveStockObject();
-      const totalBrushStockCount = (Number(activeStock.steelSide) || 0) + (Number(activeStock.ravo) || 0) + getAllCenterBrands().reduce((s, b) => s + (Number(activeStock.centerByBrand[b]) || 0), 0);
+      const totalBrushStockCount = (Number(activeStock.steelSide) || 0) + (Number(activeStock.ravo) || 0) + (Number(activeStock.plasticSmall) || 0) + getAllCenterBrands().reduce((s, b) => s + (Number(activeStock.centerByBrand[b]) || 0), 0);
 
       let mainContentHTML = "";
       if (!isAdmin) {
@@ -1998,7 +2183,7 @@
                   <button onclick="setView('list')" class="text-base font-bold text-slate-900 cursor-pointer">Kent Temizlik Mekanik</button>
                   <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full ${isMainAdmin ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-blue-100 text-blue-800 border border-blue-200'}">${isMainAdmin ? 'Ana Yönetici' : (isAdmin ? `${userLoc} Yöneticisi` : `${userLoc} Operatörü`)}</span>
                 </div>
-                <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(state.currentUser.fullName)} • ${cloudConnected ? '<span class="text-[#009634] font-semibold">● Bulut Canlı</span>' : '<span class="text-amber-600 font-semibold">● Yerel Mod</span>'}</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(state.currentUser.fullName)} • <span title="${cloudConnected ? 'Bağlı' : 'Bağlı Değil'}" class="${cloudConnected ? 'text-[#009634]' : 'text-rose-600'} font-bold text-sm leading-none align-middle">●</span></p>
               </div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
@@ -2013,6 +2198,8 @@
                 <button onclick="state.activeModal='users'; render();" class="px-3 py-1.5 rounded-xl bg-[#1D428A] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer shadow-sm">👥 Kullanıcılar</button>
                 <button onclick="openQrPrintPage()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold cursor-pointer">🖨️ QR Yazdır</button>
               ` : ''}
+              <button onclick="toggleTheme()" title="Tema Değiştir" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer">${state.theme === 'dark' ? '☀️ Açık' : '🌙 Koyu'}</button>
+              <button onclick="openChangeOwnPasswordModal()" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer">🔑 Şifrem</button>
               <button onclick="handleLogout()" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer">Çıkış</button>
             </div>
           </div>
@@ -2021,6 +2208,7 @@
         ${state.activeModal === "users" ? renderUsersModal() : ""}
         ${state.activeModal === "addVehicle" ? renderAddVehicleModal() : ""}
         ${state.activeModal === "qrScanner" ? renderQrScannerModal() : ""}
+        ${state.activeModal === "changeOwnPassword" ? renderOwnPasswordModal() : ""}
         ${state.confirmDialog ? renderConfirmModal() : ""}
       `;
     }
@@ -2197,6 +2385,10 @@
     function renderMainListSection(scopedVehicles, activeStock, totalBrushStockCount) {
       const filtered = getSortedVehicles(scopedVehicles.filter(v => {
         if (state.filterType && state.filterType !== "Tümü" && v.type !== state.filterType) return false;
+        if (state.filterType === "Küçük Boy Süpürge" && state.smallSweeperSubFilter && state.smallSweeperSubFilter !== "Tümü") {
+          const b = normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel);
+          if (b !== state.smallSweeperSubFilter) return false;
+        }
         if (state.search && !v.plate.toLowerCase().includes(state.search.toLowerCase()) && !String(v.brandModel || "").toLowerCase().includes(state.search.toLowerCase())) return false;
         return true;
       }));
@@ -2214,24 +2406,42 @@
       });
       const getVehicleCardTheme = (type) => {
         if (type === "Büyük Süpürge") return "bg-emerald-50/80 border-emerald-200 border-l-4 border-l-[#009634] hover:bg-emerald-50 hover:border-[#009634]";
-        if (type === "Küçük Süpürge") return "bg-blue-50/80 border-blue-200 border-l-4 border-l-[#1D428A] hover:bg-blue-50 hover:border-[#1D428A]";
+        if (type === "Orta Boy Süpürge" || type === "Küçük Süpürge") return "bg-blue-50/80 border-blue-200 border-l-4 border-l-[#1D428A] hover:bg-blue-50 hover:border-[#1D428A]";
+        if (type === "Küçük Boy Süpürge") return "bg-teal-50/80 border-teal-200 border-l-4 border-l-teal-600 hover:bg-teal-50 hover:border-teal-600";
         if (type === "Yıkama Aracı") return "bg-sky-50/80 border-sky-200 border-l-4 border-l-[#00AAE1] hover:bg-sky-50 hover:border-[#00AAE1]";
         if (type === "Kurtarıcı Aracı") return "bg-amber-50/80 border-amber-200 border-l-4 border-l-amber-600 hover:bg-amber-50 hover:border-amber-600";
         return "bg-white border-slate-200 hover:border-[#009634]";
       };
       const getVehicleTypeBadgeColor = (type) => {
         if (type === "Büyük Süpürge") return "text-[#007a29]";
-        if (type === "Küçük Süpürge") return "text-[#1D428A]";
+        if (type === "Orta Boy Süpürge" || type === "Küçük Süpürge") return "text-[#1D428A]";
+        if (type === "Küçük Boy Süpürge") return "text-teal-800";
         if (type === "Yıkama Aracı") return "text-sky-800";
         if (type === "Kurtarıcı Aracı") return "text-amber-800";
         return "text-slate-700";
       };
+      const smallSweepersAll = scopedVehicles.filter(v => v.type === "Küçük Boy Süpürge");
+      const kademeSmallCount = smallSweepersAll.filter(v => normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel) === "Kademe").length;
+      const azuraSmallCount = smallSweepersAll.filter(v => normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel) === "Azura").length;
+      const lowStockThreshold = 5;
+      const lowStockAlerts = [];
+      if ((Number(activeStock.steelSide) || 0) <= lowStockThreshold) lowStockAlerts.push(`Çelik Yan: ${Number(activeStock.steelSide) || 0}`);
+      getAllCenterBrands().forEach(b => {
+        const cnt = Number(activeStock.centerByBrand?.[b]) || 0;
+        if (cnt <= lowStockThreshold) lowStockAlerts.push(`${b} Orta: ${cnt}`);
+      });
+      if ((Number(activeStock.ravo) || 0) <= lowStockThreshold) lowStockAlerts.push(`Ravo: ${Number(activeStock.ravo) || 0}`);
+      if ((Number(activeStock.plasticSmall) || 0) <= lowStockThreshold) lowStockAlerts.push(`Küçük Süpürge: ${Number(activeStock.plasticSmall) || 0}`);
       return `
         <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm"><div class="text-xs text-slate-500 font-semibold">Toplam Araç</div><div class="text-3xl font-extrabold text-slate-900 mt-1">${scopedVehicles.length}</div></div>
             <button onclick="setView('brushReport')" class="text-left bg-purple-50/70 border border-purple-200 hover:border-purple-400 rounded-2xl p-4 cursor-pointer shadow-sm transition"><div class="text-xs text-purple-700 font-semibold">Fırça Rapor / İade</div><div class="text-sm font-bold text-purple-900 mt-2">Raporu Aç →</div></button>
-            <button onclick="setView('stockReport')" class="text-left bg-indigo-50/70 border border-indigo-200 hover:border-indigo-400 rounded-2xl p-4 cursor-pointer shadow-sm transition"><div class="text-xs text-indigo-700 font-semibold">Depo Stok</div><div class="text-3xl font-extrabold text-indigo-900 mt-1">${totalBrushStockCount}</div></button>
+            <button onclick="setView('stockReport')" class="text-left border rounded-2xl p-4 cursor-pointer shadow-sm transition ${lowStockAlerts.length > 0 ? 'bg-amber-50/90 border-amber-300 hover:border-amber-500' : 'bg-indigo-50/70 border-indigo-200 hover:border-indigo-400'}">
+              <div class="text-xs font-semibold ${lowStockAlerts.length > 0 ? 'text-amber-800' : 'text-indigo-700'}">Depo Stok</div>
+              <div class="text-3xl font-extrabold mt-1 ${lowStockAlerts.length > 0 ? 'text-amber-900' : 'text-indigo-900'}">${totalBrushStockCount}</div>
+              ${lowStockAlerts.length > 0 ? `<div class="text-[10px] font-bold text-rose-700 mt-1">⚠️ ${lowStockAlerts.length} Kritik Stok</div>` : ''}
+            </button>
             <button onclick="state.docFilterMode = ${urgentTotalCount > 0 ? "'urgent'" : "'all'"}; setView('docReport')" class="text-left border rounded-2xl p-4 cursor-pointer shadow-sm transition ${urgentTotalCount > 0 ? 'bg-rose-50 border-rose-300 hover:border-rose-500' : 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400'}">
               <div class="text-xs font-semibold ${urgentTotalCount > 0 ? 'text-rose-700' : 'text-emerald-700'}">Sigorta / Muayene</div>
               ${urgentTotalCount > 0 ? `
@@ -2246,12 +2456,24 @@
           </div>
           <input type="text" value="${escapeHtml(state.search)}" oninput="state.search=this.value; render();" placeholder="Plaka veya marka/model ara..." class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 shadow-sm focus:outline-none focus:border-[#009634]" />
           <div class="flex flex-wrap gap-2">
-            ${["Tümü", "Büyük Süpürge", "Küçük Süpürge", "Yıkama Aracı", "Kurtarıcı Aracı"].map(t => {
+            ${["Tümü", "Büyük Süpürge", "Orta Boy Süpürge", "Küçük Boy Süpürge", "Yıkama Aracı", "Kurtarıcı Aracı"].map(t => {
               const count = t === "Tümü" ? scopedVehicles.length : scopedVehicles.filter(v => v.type === t).length;
               const active = (state.filterType || "Tümü") === t;
-              return `<button onclick="state.filterType='${t}'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border transition ${active ? 'bg-[#009634] text-white border-[#009634] shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">${t} (${count})</button>`;
+              return `<button onclick="state.filterType='${t}'; if('${t}'!=='Küçük Boy Süpürge') state.smallSweeperSubFilter='Tümü'; render();" class="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border transition ${active ? 'bg-[#009634] text-white border-[#009634] shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">${t} (${count})</button>`;
             }).join("")}
           </div>
+          ${state.filterType === "Küçük Boy Süpürge" ? `
+            <div class="flex flex-wrap gap-2 pl-2 border-l-4 border-teal-500">
+              ${[
+                { label: "Tümü", count: smallSweepersAll.length },
+                { label: "Kademe", count: kademeSmallCount },
+                { label: "Azura", count: azuraSmallCount }
+              ].map(sub => {
+                const subActive = (state.smallSweeperSubFilter || "Tümü") === sub.label;
+                return `<button onclick="state.smallSweeperSubFilter='${sub.label}'; render();" class="px-3 py-1 rounded-xl text-xs font-bold cursor-pointer border transition ${subActive ? 'bg-teal-600 text-white border-teal-600 shadow-sm' : 'bg-white text-teal-800 border-teal-300 hover:bg-teal-50'}">${sub.label} (${sub.count})</button>`;
+              }).join("")}
+            </div>
+          ` : ''}
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             ${filtered.map(v => {
               const ins = getVehicleInsuranceInfo(v);
@@ -2323,11 +2545,19 @@
                 </div>
                 <div>
                   <label class="block font-bold text-slate-600 mb-1">Araç Tipi</label>
-                  <select id="adm_type" onchange="const w=document.getElementById('adm_brand_wrap'); if(w) w.style.display=this.value==='Büyük Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
+                  <select id="adm_type" onchange="const w=document.getElementById('adm_brand_wrap'); if(w) w.style.display=this.value==='Büyük Süpürge'?'block':'none'; const s=document.getElementById('adm_small_brand_wrap'); if(s) s.style.display=this.value==='Küçük Boy Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl">
                     <option value="Büyük Süpürge" ${v.type === 'Büyük Süpürge' ? 'selected' : ''}>Büyük Süpürge</option>
-                    <option value="Küçük Süpürge" ${v.type === 'Küçük Süpürge' ? 'selected' : ''}>Küçük Süpürge</option>
+                    <option value="Orta Boy Süpürge" ${(v.type === 'Orta Boy Süpürge' || v.type === 'Küçük Süpürge') ? 'selected' : ''}>Orta Boy Süpürge</option>
+                    <option value="Küçük Boy Süpürge" ${v.type === 'Küçük Boy Süpürge' ? 'selected' : ''}>Küçük Boy Süpürge</option>
                     <option value="Yıkama Aracı" ${v.type === 'Yıkama Aracı' ? 'selected' : ''}>Yıkama Aracı</option>
                     <option value="Kurtarıcı Aracı" ${v.type === 'Kurtarıcı Aracı' ? 'selected' : ''}>Kurtarıcı Aracı</option>
+                  </select>
+                </div>
+                <div id="adm_small_brand_wrap" style="display:${v.type === 'Küçük Boy Süpürge' ? 'block' : 'none'};">
+                  <label class="block font-bold text-slate-600 mb-1">Küçük Boy Alt Grubu</label>
+                  <select id="adm_smallBrand" class="w-full px-3 py-2 bg-teal-50 border border-teal-300 text-teal-900 font-bold rounded-xl">
+                    <option value="Kademe" ${normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel) === 'Kademe' ? 'selected' : ''}>Kademe</option>
+                    <option value="Azura" ${normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel) === 'Azura' ? 'selected' : ''}>Azura</option>
                   </select>
                 </div>
                 <div>
@@ -2532,16 +2762,17 @@
       const avgSteel = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Çelik Yan Fırça"));
       const avgCenter = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Orta Fırça"));
       const avgRavo = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Ravo Fırçası"));
+      const avgPlasticSmall = calcAverageHoursForGroup(allForAvg.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
       const returnTotal = records.filter(r => isBrushWarrantyReturn(r)).length;
       const returnRatio = records.length > 0 ? Math.round((returnTotal / records.length) * 100) : 0;
 
       return `
         <main class="max-w-5xl mx-auto px-4 py-5 space-y-5">
-          <div class="flex items-center justify-between flex-wrap gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <button onclick="setView('list')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Araç Listesi</button>
-            <div class="flex gap-2">
-              <button id="brushPdfBtn" onclick="exportBrushReportPDF()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer shadow-sm">📄 PDF Rapor İndir</button>
-              <button onclick="exportBrushReportCSV()" class="px-4 py-2 rounded-xl bg-[#1D428A] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer shadow-sm">📥 Excel (CSV) İndir</button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="brushPdfBtn" onclick="exportBrushReportPDF()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer shadow-sm"><span>📄 PDF Rapor İndir</span></button>
+              <button onclick="exportBrushReportCSV()" class="px-4 py-2 rounded-xl bg-[#1D428A] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer shadow-sm"><span>📥 Excel (CSV) İndir</span></button>
             </div>
           </div>
 
@@ -2552,10 +2783,11 @@
               <div class="bg-rose-50 p-3 rounded-xl border border-rose-200"><span class="text-[11px] text-rose-700 font-semibold block">İade / Garanti</span><strong class="text-lg text-rose-700">${returnTotal} Adet</strong></div>
               <div class="bg-amber-50 p-3 rounded-xl border border-amber-200"><span class="text-[11px] text-amber-800 font-semibold block">İade Oranı</span><strong class="text-lg text-amber-800">%${returnRatio}</strong></div>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 border-l-4 border-l-[#1D428A]"><span class="text-[11px] text-[#1D428A] font-semibold block">Çelik Yan Fırça Ort.</span><strong class="text-slate-900">${avgSteel} saat</strong></div>
               <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 border-l-4 border-l-[#009634]"><span class="text-[11px] text-[#007a29] font-semibold block">Orta Fırça Ort.</span><strong class="text-slate-900">${avgCenter} saat</strong></div>
               <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 border-l-4 border-l-slate-500"><span class="text-[11px] text-slate-600 font-semibold block">Ravo Fırçası Ort.</span><strong class="text-slate-900">${avgRavo} saat</strong></div>
+              <div class="bg-teal-50/80 p-3 rounded-xl border border-teal-200 border-l-4 border-l-teal-600"><span class="text-[11px] text-teal-800 font-semibold block">Küçük Süpürge (Azura/Kademe) Ort.</span><strong class="text-slate-900">${avgPlasticSmall} saat</strong></div>
             </div>
             <div class="flex flex-wrap gap-2">
               <input type="text" value="${escapeHtml(state.brushSearch)}" oninput="state.brushSearch=this.value; render();" placeholder="Plaka veya seri no ara..." class="flex-1 min-w-[160px] px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-xl text-xs focus:outline-none focus:border-[#009634]" />
@@ -2568,6 +2800,7 @@
                 <option value="Çelik Yan Fırça" ${state.brushTypeFilter === 'Çelik Yan Fırça' ? 'selected' : ''}>Çelik Yan Fırçalar</option>
                 <option value="Orta Fırça" ${state.brushTypeFilter === 'Orta Fırça' ? 'selected' : ''}>Orta Fırçalar</option>
                 <option value="Ravo Fırçası" ${state.brushTypeFilter === 'Ravo Fırçası' ? 'selected' : ''}>Ravo Fırçaları</option>
+                <option value="Küçük Süpürge Fırçası (Plastik)" ${state.brushTypeFilter === 'Küçük Süpürge Fırçası (Plastik)' ? 'selected' : ''}>Küçük Süpürge Fırçası (Plastik)</option>
               </select>
               <select onchange="state.brushReasonFilter=this.value; render();" class="px-3 py-2 bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs font-semibold">
                 <option value="Tümü" ${state.brushReasonFilter === 'Tümü' ? 'selected' : ''}>Neden: Tümü</option>
@@ -2585,12 +2818,15 @@
 
           <div class="space-y-2">
             ${records.map(r => `
-              <div class="bg-white border border-slate-200 rounded-xl p-3 text-xs text-slate-800 flex flex-wrap justify-between items-center gap-2 shadow-sm">
+              <div onclick="if('${r.vehicleId}') openVehicle('${r.vehicleId}')" class="bg-white border border-slate-200 hover:border-[#009634] rounded-xl p-3 text-xs text-slate-800 flex flex-wrap justify-between items-center gap-2 shadow-sm cursor-pointer transition">
                 <div class="flex flex-wrap items-center gap-2">
                   <span><strong>${escapeHtml(r.plate)}</strong> • ${escapeHtml(r.brushLabel)} (${escapeHtml(r.newSerial)})</span>
                   ${r.by ? `<span class="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1D428A]">👤 ${escapeHtml(r.by)}</span>` : ''}
                 </div>
-                <span class="font-bold text-slate-700">${r.meterFaulty ? 'Sayaç Arızalı' : formatBrushHours(r.usedHours, true)}</span>
+                <div class="flex items-center gap-3">
+                  <span class="text-[11px] font-semibold text-slate-500">📅 ${formatDateTR(r.date)}</span>
+                  <span class="font-bold text-slate-700 min-w-[56px] text-right">${r.meterFaulty ? 'Sayaç Arızalı' : formatBrushHours(r.usedHours, true)}</span>
+                </div>
               </div>
             `).join("")}
           </div>
@@ -2599,44 +2835,69 @@
     }
 
     function renderStockReportPage() {
+      const isMain = isMainAdminUser();
       const stk = getActiveStockObject();
       const brands = getAllCenterBrands();
       const totalCenter = brands.reduce((sum, b) => sum + (Number(stk.centerByBrand?.[b]) || 0), 0);
-      const isMain = isMainAdminUser();
+      const lowLimit = 5;
+      const stockBadge = (qty) => {
+        const n = Number(qty) || 0;
+        if (n <= 0) return '<span class="ml-2 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">⚠️ Tükendi</span>';
+        if (n <= lowLimit) return '<span class="ml-2 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold">⚠️ Kritik</span>';
+        return '';
+      };
+      const alertItems = [];
+      if ((Number(stk.steelSide) || 0) <= lowLimit) alertItems.push(`Çelik Yan Fırça (${Number(stk.steelSide) || 0} adet)`);
+      brands.forEach(b => {
+        const c = Number(stk.centerByBrand?.[b]) || 0;
+        if (c <= lowLimit) alertItems.push(`${escapeHtml(b)} Orta Fırça (${c} adet)`);
+      });
+      if ((Number(stk.ravo) || 0) <= lowLimit) alertItems.push(`Ravo Fırçası (${Number(stk.ravo) || 0} adet)`);
+      if ((Number(stk.plasticSmall) || 0) <= lowLimit) alertItems.push(`Küçük Süpürge Fırçası (Plastik) (${Number(stk.plasticSmall) || 0} adet)`);
 
       return `
         <main class="max-w-5xl mx-auto px-4 py-5 space-y-5">
-          <div class="flex items-center justify-between flex-wrap gap-3">
-            <button onclick="setView('list')" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Araç Listesi</button>
-            <div class="text-xs font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-3 py-1.5 rounded-xl">
-              📍 ${escapeHtml(stk.locationName)} — Depo Stok Özeti
-            </div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button onclick="setView('list')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Araç Listesi</button>
+            <span class="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold">📍 ${escapeHtml(stk.locationName)}</span>
           </div>
 
-          <!-- Genel Stok Kartları -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          ${alertItems.length > 0 ? `
+            <div class="p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-800 text-xs font-bold flex flex-wrap items-center gap-2 shadow-sm">
+              <span>⚠️ Kritik Stok İkazı (≤ ${lowLimit} adet):</span>
+              ${alertItems.map(item => `<span class="px-2 py-0.5 rounded-lg bg-white border border-rose-200 text-rose-700">${item}</span>`).join("")}
+            </div>
+          ` : ''}
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div class="bg-blue-50/70 border border-blue-200 border-l-4 border-l-[#1D428A] rounded-2xl p-4 shadow-sm">
-              <div class="text-xs text-[#1D428A] font-semibold">Çelik Yan Fırça</div>
+              <div class="text-xs text-[#1D428A] font-semibold flex items-center flex-wrap">Çelik Yan Fırça${stockBadge(stk.steelSide)}</div>
               <div class="text-3xl font-extrabold text-slate-900 mt-1">${Number(stk.steelSide) || 0} <span class="text-xs font-normal text-slate-500">adet</span></div>
             </div>
             <div class="bg-emerald-50/70 border border-emerald-200 border-l-4 border-l-[#009634] rounded-2xl p-4 shadow-sm">
               <div class="text-xs text-[#007a29] font-semibold">Orta Fırça Toplamı</div>
               <div class="text-3xl font-extrabold text-slate-900 mt-1">${totalCenter} <span class="text-xs font-normal text-slate-500">adet</span></div>
               <div class="mt-2.5 pt-2 border-t border-emerald-200/80 flex flex-wrap gap-1.5">
-                ${brands.map(b => `
-                  <span class="px-2 py-0.5 rounded-lg bg-white/90 border border-emerald-200 text-[11px] font-bold text-slate-800">
-                    ${escapeHtml(b)}: <span class="text-[#009634]">${Number(stk.centerByBrand?.[b]) || 0}</span>
+                ${brands.map(b => {
+                  const cnt = Number(stk.centerByBrand?.[b]) || 0;
+                  return `
+                  <span class="px-2 py-0.5 rounded-lg border text-[11px] font-bold ${cnt <= lowLimit ? 'bg-rose-50 border-rose-300 text-rose-800' : 'bg-white/90 border-emerald-200 text-slate-800'}">
+                    ${escapeHtml(b)}: <span class="${cnt <= lowLimit ? 'text-rose-700' : 'text-[#009634]'}">${cnt}${cnt <= lowLimit ? ' ⚠️' : ''}</span>
                   </span>
-                `).join("")}
+                `;
+                }).join("")}
               </div>
             </div>
             <div class="bg-slate-100 border border-slate-300 border-l-4 border-l-slate-600 rounded-2xl p-4 shadow-sm">
-              <div class="text-xs text-slate-700 font-semibold">Ravo Fırçası</div>
+              <div class="text-xs text-slate-700 font-semibold flex items-center flex-wrap">Ravo Fırçası${stockBadge(stk.ravo)}</div>
               <div class="text-3xl font-extrabold text-slate-900 mt-1">${Number(stk.ravo) || 0} <span class="text-xs font-normal text-slate-500">adet</span></div>
+            </div>
+            <div class="bg-teal-50/80 border border-teal-200 border-l-4 border-l-teal-600 rounded-2xl p-4 shadow-sm">
+              <div class="text-xs text-teal-800 font-semibold flex items-center flex-wrap">Küçük Süpürge Fırçası (Plastik)${stockBadge(stk.plasticSmall)}</div>
+              <div class="text-3xl font-extrabold text-slate-900 mt-1">${Number(stk.plasticSmall) || 0} <span class="text-xs font-normal text-slate-500">adet</span></div>
             </div>
           </div>
 
-          <!-- Stok Giriş & Arızalı / Fire Çıkış Formları -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <form onsubmit="addBrushStockEntry(event)" class="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3 text-xs shadow-sm">
               <h4 class="font-bold text-[#007a29] text-sm">+ Depoya Stok Girişi</h4>
@@ -2649,6 +2910,7 @@
                 <option value="steelSide">Çelik Yan Fırça</option>
                 ${brands.map(b => `<option value="centerBrand:${escapeHtml(b)}">${escapeHtml(b)} Orta Fırça</option>`).join("")}
                 <option value="ravo">Ravo Fırçası</option>
+                <option value="plasticSmall">Küçük Süpürge Fırçası (Plastik)</option>
               </select>
               <input id="stk_qty" type="number" min="1" required placeholder="Adet" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-xl" />
               <input id="stk_note" type="text" placeholder="Not (İrsaliye / Açıklama)" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-xl" />
@@ -2666,6 +2928,7 @@
                 <option value="steelSide">Çelik Yan Fırça</option>
                 ${brands.map(b => `<option value="centerBrand:${escapeHtml(b)}">${escapeHtml(b)} Orta Fırça</option>`).join("")}
                 <option value="ravo">Ravo Fırçası</option>
+                <option value="plasticSmall">Küçük Süpürge Fırçası (Plastik)</option>
               </select>
               <input id="dmg_stk_qty" type="number" min="1" required placeholder="Fire Adet" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-xl" />
               <input id="dmg_stk_serial" type="text" inputmode="numeric" placeholder="Seri No (opsiyonel)" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-xl" />
@@ -2740,6 +3003,7 @@
                 </p>
               ` : visibleUsers.map(u => {
                 const isMainRow = u.username === "kadir5216" || u.isMainAdmin === true;
+                const isKadirViewer = state.currentUser?.username === "kadir5216";
                 const locOpCount = state.users.filter(x => x.role === "operator" && (x.location || "Ümraniye") === (u.location || "Ümraniye")).length;
                 const badgeHTML = isMainRow
                   ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-bold">Ana Yönetici</span>'
@@ -2747,16 +3011,42 @@
                     ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Yöneticisi</span> <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-[#007a29] border border-emerald-200 text-[9px] font-bold">Operatör: ${locOpCount}</span>`
                     : `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">${escapeHtml(u.location || 'Ümraniye')} Operatörü</span>`);
                 return `
-                  <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex justify-between items-center gap-2 text-xs text-slate-800">
-                    <div class="min-w-0">
-                      <div class="font-bold truncate">${escapeHtml(u.fullName)} <span class="font-normal text-slate-500">(${escapeHtml(u.username)})</span></div>
-                      <div class="mt-0.5 flex flex-wrap gap-1">${badgeHTML}</div>
+                  <div class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2 text-xs text-slate-800">
+                    <div class="flex justify-between items-center gap-2">
+                      <div class="min-w-0">
+                        <div class="font-bold truncate">${escapeHtml(u.fullName)} <span class="font-normal text-slate-500">(${escapeHtml(u.username)})</span></div>
+                        <div class="mt-0.5 flex flex-wrap gap-1">${badgeHTML}</div>
+                      </div>
+                      ${u.username !== 'kadir5216' ? `<button onclick="deleteUser('${u.id}')" class="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded cursor-pointer shrink-0 font-bold">Sil</button>` : '<span class="text-amber-700 font-bold shrink-0">Ana</span>'}
                     </div>
-                    ${u.username !== 'kadir5216' ? `<button onclick="deleteUser('${u.id}')" class="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded cursor-pointer shrink-0 font-bold">Sil</button>` : '<span class="text-amber-700 font-bold shrink-0">Ana</span>'}
+                    ${isKadirViewer ? `
+                      <div class="flex items-center gap-1.5 pt-1 border-t border-slate-200/70">
+                        <input id="pw_input_${u.id}" type="text" value="${escapeHtml(u.password || '')}" placeholder="Şifre" class="flex-1 px-2 py-1 bg-white border border-slate-300 rounded text-[11px] font-mono" />
+                        <button onclick="changeUserPassword('${u.id}')" class="px-2.5 py-1 rounded bg-[#1D428A] text-white text-[10px] font-bold cursor-pointer">Şifre Güncelle</button>
+                      </div>
+                    ` : ''}
                   </div>
                 `;
               }).join("")}
             </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOwnPasswordModal() {
+      return `
+        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
+            <div class="flex justify-between items-center">
+              <h3 class="font-bold text-slate-900">🔑 Şifremi Değiştir</h3>
+              <button onclick="state.activeModal=null; render();" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded cursor-pointer">✕</button>
+            </div>
+            <form onsubmit="submitOwnPasswordChange(event)" class="space-y-3 text-xs">
+              <input id="own_new_pass" type="password" required placeholder="Yeni Şifre" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg" />
+              <input id="own_new_pass_confirm" type="password" required placeholder="Yeni Şifre (Tekrar)" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg" />
+              <button type="submit" class="w-full py-2.5 bg-[#009634] hover:bg-[#007a29] text-white font-bold rounded-lg cursor-pointer">Şifremi Güncelle</button>
+            </form>
           </div>
         </div>
       `;
@@ -2789,13 +3079,21 @@
                 </div>
                 <div>
                   <label class="block font-bold text-slate-600 mb-1">Araç Tipi</label>
-                  <select id="new_type" onchange="const w=document.getElementById('new_brand_wrap'); if(w) w.style.display=this.value==='Büyük Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">
+                  <select id="new_type" onchange="const w=document.getElementById('new_brand_wrap'); if(w) w.style.display=this.value==='Büyük Süpürge'?'block':'none'; const s=document.getElementById('new_small_brand_wrap'); if(s) s.style.display=this.value==='Küçük Boy Süpürge'?'block':'none';" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 text-slate-900 rounded-lg">
                     <option value="Büyük Süpürge">Büyük Süpürge</option>
-                    <option value="Küçük Süpürge">Küçük Süpürge</option>
+                    <option value="Orta Boy Süpürge">Orta Boy Süpürge</option>
+                    <option value="Küçük Boy Süpürge">Küçük Boy Süpürge</option>
                     <option value="Yıkama Aracı">Yıkama Aracı</option>
                     <option value="Kurtarıcı Aracı">Kurtarıcı Aracı</option>
                   </select>
                 </div>
+              </div>
+              <div id="new_small_brand_wrap" style="display:none;">
+                <label class="block font-bold text-slate-600 mb-1">Küçük Boy Alt Grubu</label>
+                <select id="new_smallBrand" class="w-full px-3 py-2 bg-teal-50 border border-teal-300 text-teal-900 font-bold rounded-lg">
+                  <option value="Kademe">Kademe</option>
+                  <option value="Azura">Azura</option>
+                </select>
               </div>
               <div id="new_brand_wrap">
                 <label class="block font-bold text-slate-600 mb-1">Üst Yapı Markası</label>
