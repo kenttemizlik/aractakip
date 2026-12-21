@@ -129,9 +129,17 @@
         display: none !important;
       }
       #qr-print-area {
-        display: block !important;
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 10px !important;
         padding: 0 !important;
         margin: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      #qr-print-area > div {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
       }
       .qr-a4-sheet {
         page-break-after: always;
@@ -3187,7 +3195,7 @@
     function renderQrPrintPage() {
       return `
         <main class="max-w-4xl mx-auto px-4 py-5 space-y-4">
-          <div class="flex justify-between">
+          <div class="no-print flex justify-between">
             <button onclick="setView('list')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer shadow-sm">← Araç Listesi</button>
             <button onclick="window.print()" class="px-4 py-2 rounded-xl bg-[#009634] text-xs font-bold text-white cursor-pointer shadow-sm">🖨️ Yazdır</button>
           </div>
