@@ -647,6 +647,107 @@
     // =========================================================================
     let html5QrInstance = null;
 
+    // =========================================================================
+    // PWA (ANA EKRANA EKLE / UYGULAMA OLARAK KUR) YÖNETİMİ
+    // =========================================================================
+    let deferredInstallPrompt = null;
+
+    function isStandaloneApp() {
+      try {
+        return (
+          window.matchMedia("(display-mode: standalone)").matches ||
+          window.navigator.standalone === true
+        );
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function isMobileDevice() {
+      try {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function shouldShowInstallButton() {
+      return isMobileDevice() && !isStandaloneApp();
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (!isUserTyping) render();
+    });
+
+    window.addEventListener("appinstalled", () => {
+      deferredInstallPrompt = null;
+      showToast("Uygulama telefonunuza başarıyla kuruldu!");
+      render();
+    });
+
+    async function handlePwaInstallClick() {
+      if (deferredInstallPrompt) {
+        try {
+          deferredInstallPrompt.prompt();
+          const { outcome } = await deferredInstallPrompt.userChoice;
+          if (outcome === "accepted") {
+            deferredInstallPrompt = null;
+            render();
+            return;
+          }
+        } catch (err) {}
+      }
+      state.activeModal = "installGuide";
+      render();
+    }
+
+    function renderInstallGuideModal() {
+      const ua = String(navigator.userAgent || "");
+      const isIOS = /iPhone|iPad|iPod/i.test(ua);
+      const isInAppBrowser = /WhatsApp|Instagram|FBAN|FBAV/i.test(ua);
+
+      return `
+        <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
+            <div class="flex justify-between items-center">
+              <h3 class="font-bold text-slate-900">📲 Uygulama Olarak Kur</h3>
+              <button onclick="state.activeModal=null; render();" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded cursor-pointer">✕</button>
+            </div>
+
+            ${isInAppBrowser ? `
+              <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs space-y-1.5">
+                <div class="font-bold">⚠️ Uygulama İçi Tarayıcı Algılandı</div>
+                <p>Kalıcı kamera izni ve sorunsuz kurulum için sağ üstteki <strong>⋮</strong> menüsüne dokunup <strong>"Tarayıcıda Aç"</strong> (Chrome/Safari) seçeneğini kullanın.</p>
+              </div>
+            ` : ''}
+
+            ${isIOS ? `
+              <ol class="text-xs text-slate-700 space-y-2.5 list-decimal list-inside">
+                <li>Ekranın alt kısmındaki <strong>Paylaş (↑)</strong> simgesine dokunun.</li>
+                <li>Açılan menüden <strong>"Ana Ekrana Ekle"</strong> seçeneğini seçin.</li>
+                <li>Sağ üstteki <strong>"Ekle"</strong> butonuna dokunun.</li>
+              </ol>
+              <div class="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-[#1D428A]">
+                <strong>Kamera İzni İpucu (iPhone):</strong> Safari adres çubuğundaki <strong>AA</strong> → <strong>Web Sitesi Ayarları</strong> → <strong>Kamera: İzin Ver</strong> seçerseniz bir daha sormaz.
+              </div>
+            ` : `
+              <ol class="text-xs text-slate-700 space-y-2.5 list-decimal list-inside">
+                <li>Tarayıcınızın sağ üst köşesindeki <strong>⋮</strong> (üç nokta) menüsüne dokunun.</li>
+                <li><strong>"Ana Ekrana Ekle"</strong> veya <strong>"Uygulamayı Yükle"</strong> seçeneğine dokunun.</li>
+                <li>Onaylayın; <strong>İSTAÇ</strong> simgesi telefonunuzun ana ekranına eklenecektir.</li>
+              </ol>
+            `}
+
+            <button onclick="state.activeModal=null; render();" class="w-full py-2.5 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-bold cursor-pointer">
+              Anladım
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
     function resolvePendingQrNavigation(shouldRender = true) {
       if (!state.currentUser || !state.pendingQrPlate) return false;
       const targetKey = normalizePlateKey(state.pendingQrPlate);
@@ -750,7 +851,18 @@
             }
           }
         } catch (err) {
-          if (statusEl) statusEl.textContent = "Kamera başlatılamadı. Lütfen tarayıcı kamera iznini ve HTTPS bağlantısını kontrol edin.";
+          if (statusEl) {
+            const ua = String(navigator.userAgent || "");
+            const isIOS = /iPhone|iPad|iPod/i.test(ua);
+            const isInApp = /WhatsApp|Instagram|FBAN|FBAV/i.test(ua);
+            if (isInApp) {
+              statusEl.innerHTML = "⚠️ <strong>WhatsApp içi tarayıcı</strong> kamera iznini kaydetmez. Sağ üstten <strong>Tarayıcıda Aç</strong> seçerek devam edin.";
+            } else if (isIOS) {
+              statusEl.innerHTML = "Kamera izni verilmedi. Safari'de adres çubuğundaki <strong>AA → Web Sitesi Ayarları → Kamera → İzin Ver</strong> seçeneğini açın.";
+            } else {
+              statusEl.textContent = "Kamera başlatılamadı. Lütfen tarayıcı kamera iznini ve HTTPS bağlantısını kontrol edin.";
+            }
+          }
         }
       }, 200);
     }
@@ -2351,9 +2463,16 @@
                 <button type="submit" class="w-full py-3 bg-[#009634] hover:bg-[#007a29] text-white font-semibold rounded-xl text-sm shadow-md transition cursor-pointer">
                   Sisteme Giriş Yap
                 </button>
+                ${shouldShowInstallButton() ? `
+                  <button type="button" onclick="handlePwaInstallClick()" class="w-full py-2.5 bg-blue-50 hover:bg-blue-100 text-[#1D428A] border border-blue-200 font-bold rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-2">
+                    <span>📲</span>
+                    <span>Telefonuma Uygulama Olarak Kur</span>
+                  </button>
+                ` : ''}
               </form>
             </div>
           </div>
+          ${state.activeModal === "installGuide" ? renderInstallGuideModal() : ""}
         `;
         return;
       }
@@ -2417,6 +2536,9 @@
                 <button onclick="openQrPrintPage()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold cursor-pointer">🖨️ QR Yazdır</button>
               ` : ''}
               <button onclick="toggleTheme()" title="Tema Değiştir" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer">${state.theme === 'dark' ? '☀️ Açık' : '🌙 Koyu'}</button>
+              ${shouldShowInstallButton() ? `
+                <button onclick="handlePwaInstallClick()" title="Uygulamayı Telefona Kur" class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1D428A] border border-blue-200 text-xs font-bold cursor-pointer">📲 Kur</button>
+              ` : ''}
               <button onclick="openChangeOwnPasswordModal()" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer">🔑 Şifrem</button>
               <button onclick="handleLogout()" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer">Çıkış</button>
             </div>
@@ -2427,6 +2549,7 @@
         ${state.activeModal === "addVehicle" ? renderAddVehicleModal() : ""}
         ${state.activeModal === "qrScanner" ? renderQrScannerModal() : ""}
         ${state.activeModal === "changeOwnPassword" ? renderOwnPasswordModal() : ""}
+        ${state.activeModal === "installGuide" ? renderInstallGuideModal() : ""}
         ${state.confirmDialog ? renderConfirmModal() : ""}
       `;
     }
