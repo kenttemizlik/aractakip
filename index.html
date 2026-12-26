@@ -154,7 +154,6 @@
       }
     }
 
-    /* Koyu Tema (Dark Mode) Destek Stilleri */
     html.dark body {
       background-color: #0b1120 !important;
       color: #f1f5f9 !important;
@@ -250,17 +249,13 @@
 
   <div id="app"></div>
 
-  <!-- Firebase SDK (Compat v10) -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-  <!-- QR Kod Üretici & Kamera Okuyucu Kütüphaneleri -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-  <!-- Doğrudan PDF Tutanak Oluşturucu -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
   <script>
-    // Global unhandled rejection guard for preview iframes
     window.addEventListener("unhandledrejection", function(event) {
       if (event && typeof event.preventDefault === "function") {
         event.preventDefault();
@@ -270,9 +265,6 @@
       }
     }, true);
 
-    // =========================================================================
-    // FIREBASE BULUT BAĞLANTISI (aractakip-ea789)
-    // =========================================================================
     const firebaseConfig = {
       apiKey: "AIzaSyBApfbcWeLjcXJxPlh5E5Csc1hwqXn0Rg0",
       authDomain: "aractakip-ea789.firebaseapp.com",
@@ -642,14 +634,11 @@
       location: (u.username === "kadir5216" || u.isMainAdmin === true) ? "Tüm Lokasyonlar" : (LOCATIONS.includes(u.location) ? u.location : "Ümraniye")
     }));
 
-    // =========================================================================
-    // QR KOD YÖNLENDİRME VE KAMERA OKUYUCU
-    // =========================================================================
     let html5QrInstance = null;
+    let isSavingBrushChange = false;
+    let isStartingAnotherWizard = false;
+    const LAST_CAMERA_STORAGE_KEY = "aractakip_last_camera_id";
 
-    // =========================================================================
-    // PWA (ANA EKRANA EKLE / UYGULAMA OLARAK KUR) YÖNETİMİ
-    // =========================================================================
     let deferredInstallPrompt = null;
 
     function isStandaloneApp() {
@@ -836,15 +825,21 @@
             resolvePendingQrNavigation(true);
           };
           const config = { fps: 10, qrbox: { width: 220, height: 220 }, aspectRatio: 1.0 };
+          const savedCamId = localStorage.getItem(LAST_CAMERA_STORAGE_KEY) || "";
 
           try {
-            await html5QrInstance.start({ facingMode: "environment" }, config, onScanSuccess, () => {});
+            if (savedCamId) {
+              await html5QrInstance.start(savedCamId, config, onScanSuccess, () => {});
+            } else {
+              await html5QrInstance.start({ facingMode: "environment" }, config, onScanSuccess, () => {});
+            }
             if (statusEl) statusEl.textContent = "Kamerayı QR koda tutun.";
           } catch (envErr) {
             const cams = await Html5Qrcode.getCameras();
             if (cams && cams.length > 0) {
               const backCam = cams.find(c => /back|rear|arka/i.test(c.label || "")) || cams[cams.length - 1];
               await html5QrInstance.start(backCam.id, config, onScanSuccess, () => {});
+              try { localStorage.setItem(LAST_CAMERA_STORAGE_KEY, backCam.id); } catch (e) {}
               if (statusEl) statusEl.textContent = "Kamerayı QR koda tutun.";
             } else {
               if (statusEl) statusEl.textContent = "Cihazda kullanılabilir kamera bulunamadı.";
@@ -1056,6 +1051,7 @@
               return;
             }
             state.vehicles = normalized;
+            cleanupExpiredBrushRecords();
             try { localStorage.setItem("aractakip_vehicles", JSON.stringify(state.vehicles)); } catch (e) {}
             if (state.currentUser && state.pendingQrPlate) {
               resolvePendingQrNavigation(true);
@@ -1159,7 +1155,6 @@
       showToast(`Garanti minimum saatleri güncellendi (Çelik: ${steelVal}s, Orta: ${centerVal}s, Ravo: ${ravoVal}s).`);
     }
 
-    // Android Geri Tuşu & iOS Soldan Sağa Kaydırma (Swipe-Back) Yönetimi
     function pushNavHistory() {
       try {
         if (window.history && window.history.pushState) {
@@ -1197,7 +1192,6 @@
       }
     });
 
-    // iOS soldan sağa kaydırma (edge swipe back)
     let touchStartX = 0;
     let touchStartY = 0;
     document.addEventListener("touchstart", (e) => {
@@ -1241,10 +1235,18 @@
       }, 3200);
     }
 
-    function saveVehicles() {
+    function saveVehicles(updatedVehicleId = null) {
       try {
         localStorage.setItem("aractakip_vehicles", JSON.stringify(state.vehicles));
         if (db) {
+          if (updatedVehicleId) {
+            const idx = state.vehicles.findIndex(v => v.id === updatedVehicleId);
+            if (idx !== -1) {
+              const p = db.ref(`vehicles/${idx}`).set(state.vehicles[idx]);
+              if (p && typeof p.catch === "function") p.catch(() => {});
+              return;
+            }
+          }
           const p = db.ref("vehicles").set(state.vehicles);
           if (p && typeof p.catch === "function") p.catch(() => {});
         }
@@ -1265,15 +1267,51 @@
       }
     }
 
-    function saveLocationStocks() {
+    function saveLocationStocks(updatedLocation = null) {
       try {
         localStorage.setItem("aractakip_location_stocks", JSON.stringify(state.locationStocks));
         if (db) {
+          if (updatedLocation && state.locationStocks[updatedLocation]) {
+            const p = db.ref(`locationStocks/${updatedLocation}`).set(state.locationStocks[updatedLocation]);
+            if (p && typeof p.catch === "function") p.catch(() => {});
+            return;
+          }
           const p = db.ref("locationStocks").set(state.locationStocks);
           if (p && typeof p.catch === "function") p.catch(() => {});
         }
       } catch (e) {
         console.warn("Stok kaydetme hatası:", e);
+      }
+    }
+
+    function cleanupExpiredBrushRecords() {
+      const now = new Date();
+      const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 365);
+      const cutoffISO = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
+      let changedVehicles = false;
+      state.vehicles.forEach(v => {
+        if (Array.isArray(v.brushHistory) && v.brushHistory.length > 0) {
+          const filtered = v.brushHistory.filter(e => !e.date || String(e.date).split("T")[0] >= cutoffISO);
+          if (filtered.length !== v.brushHistory.length) {
+            v.brushHistory = filtered;
+            changedVehicles = true;
+          }
+        }
+        if (Array.isArray(v.brushLogs) && v.brushLogs.length > 0) {
+          const filteredLogs = v.brushLogs.filter(logStr => {
+            const m = String(logStr || "").match(/^(\d{2})\.(\d{2})\.(\d{4})/);
+            if (!m) return true;
+            const iso = `${m[3]}-${m[2]}-${m[1]}`;
+            return iso >= cutoffISO;
+          });
+          if (filteredLogs.length !== v.brushLogs.length) {
+            v.brushLogs = filteredLogs;
+            changedVehicles = true;
+          }
+        }
+      });
+      if (changedVehicles) {
+        saveVehicles();
       }
     }
 
@@ -1403,12 +1441,15 @@
       state.view = "detail";
       state.editModeAdmin = false;
 
-      if (v.type === "Küçük Süpürge" && v.brushes.main) {
+      if (v.type === "Küçük Süpürge" || v.type === "Orta Boy Süpürge" || v.type === "Küçük Boy Süpürge") {
+        if (!v.brushes.main) {
+          v.brushes.main = { date: "", hours: "", serial: "" };
+        }
         state.wizard = {
           active: true,
           step: 2,
           brushKey: "main",
-          brushLabel: "Süpürge Fırçası (2'li Takım)",
+          brushLabel: v.type === "Küçük Boy Süpürge" ? "Küçük Süpürge Fırçası (Plastik)" : "Süpürge Fırçası (2'li Takım)",
           reason: "",
           breakSubReason: "",
           serial: "",
@@ -1434,6 +1475,13 @@
         render();
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
+    }
+
+    function startAnotherBrushWizardSafe(vehicleId) {
+      if (isStartingAnotherWizard) return;
+      isStartingAnotherWizard = true;
+      startBrushWizard(vehicleId, false);
+      setTimeout(() => { isStartingAnotherWizard = false; }, 1200);
     }
 
     function wizardBack() {
@@ -1506,8 +1554,11 @@
     }
 
     function wizardSaveCompletion(forceHighHour = false) {
+      if (isSavingBrushChange) return;
       const v = state.vehicles.find(x => x.id === state.selectedVehicleId);
       if (!v || !v.brushes || !v.brushes[state.wizard.brushKey]) return;
+      isSavingBrushChange = true;
+      setTimeout(() => { isSavingBrushChange = false; }, 1500);
 
       const brushKey = state.wizard.brushKey;
       const brushLabel = state.wizard.brushLabel;
@@ -1522,6 +1573,7 @@
 
       if (!isFaultyMeter && hoursCleaned === "") {
         showToast("Lütfen fırça sayaç saatini girin.", "error");
+        isSavingBrushChange = false;
         return;
       }
 
@@ -1532,16 +1584,19 @@
         const rawHours = Number(hoursCleaned);
         if (isNaN(rawHours) || rawHours < 0) {
           showToast("Geçerli bir sayaç saati girin.", "error");
+          isSavingBrushChange = false;
           return;
         }
         newHours = rawHours === 0 ? 0 : Math.max(1, Math.round(rawHours));
         if (prevHours !== null && !isNaN(prevHours) && newHours <= prevHours) {
           showToast(`Değişim sayaç saati önceki saatten (${prevHours} saat) büyük olmalıdır.`, "error");
+          isSavingBrushChange = false;
           return;
         }
         if (prevHours !== null && !isNaN(prevHours)) {
           const diff = newHours - prevHours;
           if (diff > 250 && !forceHighHour) {
+            isSavingBrushChange = false;
             state.confirmDialog = {
               title: "⚠️ Olağan Dışı Sayaç Değeri",
               desc: `Yazılan sayaç değerlerini kontrol ediniz! Önceki saatten +${diff} saat fazla giriş yaptınız (${prevHours} → ${newHours}). Yine de kaydetmek istiyor musunuz?`,
@@ -1620,15 +1675,18 @@
       if (!Array.isArray(v.brushLogs)) v.brushLogs = [];
       v.brushLogs.unshift(`${text} (${actorName})`);
 
+      let stockZeroWarning = "";
       if (stockInfo) {
         const deductQty = Number(stockInfo.qty) || 1;
         const locStk = normalizeLocationStock(state.locationStocks[vehicleLoc]);
         if (stockInfo.key === "centerBrand" && stockInfo.brandName) {
           const bName = normalizeSuperstructureBrand(stockInfo.brandName);
           const cur = Number(locStk.centerByBrand[bName]) || 0;
+          if (cur <= 0) stockZeroWarning = " (stoktan düşülemedi 0 olduğu için)";
           locStk.centerByBrand[bName] = Math.max(0, cur - deductQty);
         } else {
           const cur = Number(locStk[stockInfo.key]) || 0;
+          if (cur <= 0) stockZeroWarning = " (stoktan düşülemedi 0 olduğu için)";
           locStk[stockInfo.key] = Math.max(0, cur - deductQty);
         }
         locStk.logs.unshift({
@@ -1640,19 +1698,29 @@
           label: stockInfo.label,
           qty: deductQty,
           date: dateVal,
-          note: `${v.plate} — ${brushLabel} değişimi (Seri: ${serialVal})`,
+          note: `${v.plate} — ${brushLabel} değişimi (Seri: ${serialVal})${stockZeroWarning}`,
           by: actorName
         });
         if (locStk.logs.length > 60) locStk.logs = locStk.logs.slice(0, 60);
         state.locationStocks[vehicleLoc] = locStk;
-        saveLocationStocks();
+        saveLocationStocks(vehicleLoc);
+      }
+
+      if (stockZeroWarning) {
+        const finalNote = `${text}${stockZeroWarning}`;
+        if (v.brushHistory && v.brushHistory[0]) {
+          v.brushHistory[0].text = finalNote;
+        }
+        if (v.brushLogs && v.brushLogs[0]) {
+          v.brushLogs[0] = `${finalNote} (${actorName})`;
+        }
       }
 
       isUserTyping = false;
-      saveVehicles();
+      saveVehicles(v.id);
       state.wizard.step = 5;
       render();
-      showToast(`${brushLabel} değişimi kaydedildi!`);
+      showToast(`${brushLabel} değişimi kaydedildi!${stockZeroWarning}`);
     }
 
     function toggleVehicleMeterFaulty(vehicleId) {
@@ -1663,7 +1731,7 @@
       const v = state.vehicles.find(x => x.id === vehicleId);
       if (!v) return;
       v.meterFaulty = !v.meterFaulty;
-      saveVehicles();
+      saveVehicles(v.id);
       render();
       showToast(`${v.plate} için Sayaç Arızalı Modu ${v.meterFaulty ? 'AÇILDI' : 'KAPATILDI'}.`);
     }
@@ -1700,7 +1768,7 @@
             text: `${formatDateTR(dateVal)} — ${brushLabel} sayacı sıfırlandı (${oldHours} → 0 saat)`,
             by: actorName
           });
-          saveVehicles();
+          saveVehicles(v.id);
           render();
           showToast(`${brushLabel} sayacı 0 saat olarak sıfırlandı.`);
         }
@@ -1742,7 +1810,7 @@
         text: `${formatDateTR(dateVal)} — ${brushLabel} sayacı düzenlendi (${oldHours} → ${newHours} saat)`,
         by: actorName
       });
-      saveVehicles();
+      saveVehicles(v.id);
       render();
       showToast(`${brushLabel} sayacı ${newHours} saat olarak güncellendi.`);
     }
@@ -1767,7 +1835,7 @@
         const nextDate = addOneYearToDateISO(v.insuranceEndDate || todayISO());
         v.insuranceEndDate = nextDate;
         v.insuranceDays = daysUntilDate(nextDate);
-        saveVehicles();
+        saveVehicles(v.id);
         render();
         showToast(`${v.plate} sigorta bitiş tarihi ${formatDateTR(nextDate)} olarak yenilendi.`);
       } else if (docType === "inspection") {
@@ -1775,7 +1843,7 @@
         v.inspectionEndDate = nextDate;
         const rem = daysUntilDate(nextDate);
         v.inspection = rem < 0 ? `${Math.abs(rem)} gün geçti` : `${rem} gün`;
-        saveVehicles();
+        saveVehicles(v.id);
         render();
         showToast(`${v.plate} muayene bitiş tarihi ${formatDateTR(nextDate)} olarak yenilendi.`);
       }
@@ -1822,7 +1890,7 @@
       v.capacity = document.getElementById("adm_capacity").value.trim();
 
       isUserTyping = false;
-      saveVehicles();
+      saveVehicles(v.id);
       state.editModeAdmin = false;
       render();
       showToast("Araç künye bilgileri güncellendi.");
@@ -1896,7 +1964,7 @@
       });
       if (locStk.logs.length > 60) locStk.logs = locStk.logs.slice(0, 60);
       state.locationStocks[targetLoc] = locStk;
-      saveLocationStocks();
+      saveLocationStocks(targetLoc);
       render();
       showToast(`${qty} adet ${parsed.label} stoka eklendi.`);
     }
@@ -1929,7 +1997,7 @@
         note: `Arızalı / Kırık Fire: ${reason}`, by: state.currentUser.fullName
       });
       state.locationStocks[targetLoc] = locStk;
-      saveLocationStocks();
+      saveLocationStocks(targetLoc);
       render();
       showToast(`${qty} adet fire stoktan düşüldü.`);
     }
@@ -2003,11 +2071,11 @@
               });
               if (locStk.logs.length > 60) locStk.logs = locStk.logs.slice(0, 60);
               state.locationStocks[targetLoc] = locStk;
-              saveLocationStocks();
+              saveLocationStocks(targetLoc);
             }
           }
 
-          saveVehicles();
+          saveVehicles(v.id);
           showToast("Kayıt silindi ve fırça stoka geri iade edildi.");
         }
       };
@@ -2082,7 +2150,7 @@
           if (locStk.centerByBrand[superstructureBrand] === undefined) {
             locStk.centerByBrand[superstructureBrand] = 0;
             state.locationStocks[targetLoc] = locStk;
-            saveLocationStocks();
+            saveLocationStocks(targetLoc);
           }
         }
       } else if (type === "Küçük Boy Süpürge") {
@@ -2278,6 +2346,14 @@
       const avgPlasticSmall = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
 
       const headers = ["Lokasyon", "Tarih", "Plaka", "Araç Tipi", "Fırça Grubu", "Fırça", "Çıkan Seri No", "Takılan Seri No", "Çalışma Saati", "Değişim Nedeni", "Açıklama", "Durum", "İşlemi Yapan"];
+      const locHeaderRow = LOCATIONS.map(l => l);
+      const locCountRow = LOCATIONS.map(l => records.filter(r => (r.location || "Ümraniye") === l).length);
+      const topSummaryRows = [
+        ["LOKASYON BAZLI TOPLAM DEĞİŞİM SAYILARI"],
+        locHeaderRow,
+        locCountRow,
+        [""]
+      ];
       const rows = records.map(r => [
         r.location || "Ümraniye",
         formatDateTR(r.date),
@@ -2294,14 +2370,13 @@
         r.by || "-"
       ]);
 
-      // Ortalama saatleri tablo sütunlarıyla hizalı şekilde tablonun altına ekle
       rows.push(["", "", "", "", "", "", "", "", "", "", "", "", ""]);
       rows.push(["ÖZET", "ORTALAMA FIRÇA ÖMÜRLERİ", "", "", "Çelik Yan Fırça", "", "", "", `${avgSteel} saat`, "", "", "", ""]);
       rows.push(["ÖZET", "", "", "", "Orta Fırça", "", "", "", `${avgCenter} saat`, "", "", "", ""]);
       rows.push(["ÖZET", "", "", "", "Ravo Fırçası", "", "", "", `${avgRavo} saat`, "", "", "", ""]);
       rows.push(["ÖZET", "", "", "", "Küçük Süpürge Fırçası (Plastik)", "", "", "", `${avgPlasticSmall} saat`, "", "", "", ""]);
 
-      downloadCSV(`ISTAC_Firca_Raporu_${todayISO()}.csv`, headers, rows);
+      downloadCSV(`ISTAC_Firca_Raporu_${todayISO()}.csv`, headers, rows, topSummaryRows);
     }
 
     function downloadCSV(filename, headers, rows, topSummaryRows = []) {
@@ -2350,6 +2425,10 @@
       const avgPlasticSmall = calcAverageHoursForGroup(allByType.filter(r => getBrushCategoryGroup(r) === "Küçük Süpürge Fırçası (Plastik)"));
       const returnTotal = records.filter(r => isBrushWarrantyReturn(r)).length;
       const returnRatio = records.length > 0 ? Math.round((returnTotal / records.length) * 100) : 0;
+      const locCountsHTML = LOCATIONS.map(loc => {
+        const cnt = records.filter(r => (r.location || "Ümraniye") === loc).length;
+        return `<div style="flex:1; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:4px; text-align:center; font-size:8px;"><div style="color:#475569;">${escapeHtml(loc)}</div><div style="font-weight:900; color:#0f172a; font-size:10px;">${cnt}</div></div>`;
+      }).join("");
 
       if (btn) {
         btn.disabled = true;
@@ -2381,6 +2460,9 @@
           <div style="flex:1; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:6px;">Ravo Ort.: <strong>${avgRavo} s</strong></div>
           <div style="flex:1; background:#f0fdfa; border:1px solid #99f6e4; border-radius:6px; padding:6px;">Küçük Süpürge Ort.: <strong>${avgPlasticSmall} s</strong></div>
         </div>
+        <div style="display:flex; gap:4px; margin-bottom:10px;">
+          ${locCountsHTML}
+        </div>
         <table style="width:100%; border-collapse:collapse; font-size:9px;">
           <thead>
             <tr style="background:#e2e8f0; color:#0f172a;">
@@ -2390,6 +2472,7 @@
               <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Seri No</th>
               <th style="border:1px solid #94a3b8; padding:5px; text-align:center;">Saat</th>
               <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Neden</th>
+              <th style="border:1px solid #94a3b8; padding:5px; text-align:left;">Lokasyon</th>
               <th style="border:1px solid #94a3b8; padding:5px; text-align:center;">Durum</th>
             </tr>
           </thead>
@@ -2402,6 +2485,7 @@
                 <td style="border:1px solid #cbd5e1; padding:4px;">${escapeHtml(r.newSerial || "-")}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px; text-align:center;">${r.meterFaulty ? "Arızalı" : formatBrushHours(r.usedHours, true)}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px;">${escapeHtml(r.reasonDetail || r.changeReason || "Normal Aşınma")}</td>
+                <td style="border:1px solid #cbd5e1; padding:4px;">${escapeHtml(r.location || "Ümraniye")}</td>
                 <td style="border:1px solid #cbd5e1; padding:4px; text-align:center; font-weight:700; color:${isBrushWarrantyReturn(r) ? '#be123c' : '#15803d'};">${isBrushWarrantyReturn(r) ? "İADE" : "Normal"}</td>
               </tr>
             `).join("")}
@@ -2643,9 +2727,8 @@
         cardHTML = `
           <div class="bg-white border border-slate-200 rounded-3xl p-5 space-y-4 shadow-sm">
             <h3 class="text-base font-extrabold text-slate-900 text-center">Değişecek Fırçayı Seçin</h3>
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-2 gap-3">
               <button onclick="wizardSelectBrush('left','Sol Fırça')" class="py-5 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-300 text-slate-800 font-bold cursor-pointer">Sol</button>
-              <button onclick="wizardSelectBrush('center','Orta Fırça')" class="py-5 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-300 text-slate-800 font-bold cursor-pointer">Orta</button>
               <button onclick="wizardSelectBrush('right','Sağ Fırça')" class="py-5 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-300 text-slate-800 font-bold cursor-pointer">Sağ</button>
             </div>
           </div>
@@ -2692,7 +2775,7 @@
               </div>
             ` : ''}
             <input type="text" inputmode="numeric" value="${escapeHtml(w.hours)}" oninput="state.wizard.hours=this.value.replace(/\\D/g,'');" placeholder="${v.meterFaulty ? 'Opsiyonel (Sayaç Arızalı)' : 'Örn: 1265'}" class="w-full px-4 py-3 bg-slate-50 border-2 border-[#009634] rounded-xl text-center text-2xl font-mono text-[#007a29]" />
-            <button onclick="wizardSaveCompletion()" class="w-full py-3.5 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white font-bold cursor-pointer shadow-sm">✓ Fırça Değişimini Kaydet</button>
+            <button onclick="if(!isSavingBrushChange){ this.disabled=true; wizardSaveCompletion(); }" class="w-full py-3.5 rounded-xl bg-[#009634] hover:bg-[#007a29] disabled:opacity-50 text-white font-bold cursor-pointer shadow-sm">✓ Fırça Değişimini Kaydet</button>
           </div>
         `;
       } else if (w.step === 5) {
@@ -2701,6 +2784,7 @@
             <h3 class="text-xl font-extrabold text-[#009634]">✅ Değişim Kaydedildi!</h3>
             <p class="text-xs text-slate-600">${escapeHtml(v.plate)} — ${escapeHtml(w.brushLabel)}</p>
             ${isAdmin ? `<p class="text-xs font-semibold text-slate-600">Tarih: <strong>${formatDateTR(w.date || todayISO())}</strong> • Güncel Sayaç: <strong class="text-amber-700">${v.meterFaulty ? 'Sayaç Arızalı' : `${escapeHtml(w.hours)} saat`}</strong></p>` : ''}
+            <button onclick="if(!isStartingAnotherWizard){ this.disabled=true; startAnotherBrushWizardSafe('${v.id}'); }" class="w-full py-3 rounded-xl bg-[#1D428A] hover:bg-blue-900 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">+ Aynı Araç İçin Başka Fırça Değişimi Gir</button>
             <button onclick="wizardBack()" class="w-full py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer">← Geri Dön</button>
           </div>
         `;
@@ -2746,14 +2830,6 @@
         if (type === "Yıkama Aracı") return "bg-sky-50/80 border-sky-200 border-l-4 border-l-[#00AAE1] hover:bg-sky-50 hover:border-[#00AAE1]";
         if (type === "Kurtarıcı Aracı") return "bg-amber-50/80 border-amber-200 border-l-4 border-l-amber-600 hover:bg-amber-50 hover:border-amber-600";
         return "bg-white border-slate-200 hover:border-[#009634]";
-      };
-      const getVehicleTypeBadgeColor = (type) => {
-        if (type === "Büyük Süpürge") return "text-[#007a29]";
-        if (type === "Orta Boy Süpürge" || type === "Küçük Süpürge") return "text-[#1D428A]";
-        if (type === "Küçük Boy Süpürge") return "text-teal-800";
-        if (type === "Yıkama Aracı") return "text-sky-800";
-        if (type === "Kurtarıcı Aracı") return "text-amber-800";
-        return "text-slate-700";
       };
       const smallSweepersAll = scopedVehicles.filter(v => v.type === "Küçük Boy Süpürge");
       const kademeSmallCount = smallSweepersAll.filter(v => normalizeSmallSweeperBrand(v.superstructureBrand || v.brandModel) === "Kademe").length;
@@ -2837,7 +2913,6 @@
 
       const brushItems = [
         { key: 'left', label: 'Sol', fullLabel: 'Sol Fırça' },
-        { key: 'center', label: 'Orta', fullLabel: 'Orta Fırça' },
         { key: 'right', label: 'Sağ', fullLabel: 'Sağ Fırça' },
         { key: 'main', label: 'Fırça', fullLabel: 'Süpürge Fırçası' }
       ].filter(item => v.brushes && v.brushes[item.key]);
@@ -2846,14 +2921,12 @@
 
       return `
         <main class="max-w-3xl mx-auto px-4 py-5 space-y-3.5">
-          <!-- Üst Bar -->
           <div class="sticky top-[68px] z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2 shadow-md">
             <button onclick="closeVehicle()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer">← Liste</button>
             <div class="plate-badge plate-badge-lg"><span class="plate-tr">TR</span><span class="plate-num">${escapeHtml(v.plate)}</span></div>
             <span class="w-16"></span>
           </div>
 
-          <!-- Açılır / Kapanır Araç Künyesi -->
           <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
             <button onclick="state.detailInfoOpen = !state.detailInfoOpen; render();" class="w-full px-4 py-3 flex items-center justify-between text-xs font-extrabold text-[#1D428A] hover:bg-blue-50/50 cursor-pointer">
               <span>📋 Araç Detayı / Künyesi</span>
@@ -2964,7 +3037,6 @@
             ` : ''}
           </div>
 
-          <!-- Hızlı İşlem Butonları -->
           <div class="space-y-2">
             ${v.brushes ? `
               <button onclick="startBrushWizard('${v.id}')" class="w-full py-3 rounded-xl bg-[#009634] hover:bg-[#007a29] text-white text-xs font-extrabold shadow-sm cursor-pointer">
@@ -2981,7 +3053,6 @@
             </div>
           </div>
 
-          <!-- Açılır / Kapanır Fırça Sayaçları (Varsayılan Gizli) -->
           ${v.brushes ? `
             <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
               <button onclick="state.detailMetersOpen = !state.detailMetersOpen; if(!state.detailMetersOpen) state.editingMeterKey = null; render();" class="w-full px-4 py-3 flex items-center justify-between text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer">
@@ -2991,7 +3062,7 @@
 
               ${state.detailMetersOpen ? `
                 <div class="px-3.5 pb-3.5 pt-1 border-t border-slate-100 space-y-2.5">
-                  <div class="grid ${brushItems.length === 3 ? 'grid-cols-3' : 'grid-cols-1'} gap-2">
+                  <div class="grid ${brushItems.length === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-2">
                     ${brushItems.map(item => {
                       const b = v.brushes[item.key];
                       const hVal = b.hours !== "" && b.hours !== undefined && b.hours !== null ? Math.round(Number(b.hours)) : 0;
@@ -3031,7 +3102,6 @@
             </div>
           ` : ''}
 
-          <!-- Fırça Değişim Geçmişi -->
           <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <h4 class="text-xs font-extrabold uppercase text-[#1D428A]">Geçmiş Kayıtlar</h4>
             ${(!Array.isArray(v.brushHistory) || v.brushHistory.length === 0) ? `
@@ -3352,7 +3422,6 @@
               const usedCount = scopedRecs.filter(matchFn).reduce((sum, r) => sum + (Number(r.stockQty) || qtyMultiplier), 0);
               const monthlyAvg = usedCount > 0 ? (usedCount / spanMonths) : 0;
               const monthsLeft = monthlyAvg > 0 ? (currentQty / monthlyAvg) : null;
-              // 2 aylık hedef stok + %15 güvenlik payı
               const targetStock = monthlyAvg > 0 ? Math.ceil(monthlyAvg * 2 * 1.15) : 0;
               const suggestedOrder = monthlyAvg > 0 ? Math.max(0, targetStock - currentQty) : 0;
 
@@ -3721,6 +3790,7 @@
       `;
     }
 
+    cleanupExpiredBrushRecords();
     render();
     initCloudSync();
   </script>
